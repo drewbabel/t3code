@@ -978,14 +978,17 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
-          // Check ownership in the same transaction that claims the native session.
+          // Check ownership in the same transaction that claims the native session. Claude instances
+          // can share one config folder, so any of them can own a Claude session.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
             const owners = yield* sql`
               SELECT 1
               FROM orchestration_v2_projection_provider_threads
               WHERE driver = ${imported.driver}
-                AND provider_instance_id = ${imported.providerInstanceId}
+                AND (
+                  driver = 'claudeAgent' OR provider_instance_id = ${imported.providerInstanceId}
+                )
                 AND thread_id IS NOT ${imported.appThreadId}
                 AND (
                   CASE
