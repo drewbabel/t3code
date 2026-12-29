@@ -1,0 +1,397 @@
+import contextlib
+import importlib.util
+import io
+import os
+import plistlib
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPEC = importlib.util.spec_from_file_location("t3_update", f"{HERE}/t3-update.py")
+
+
+def git(folder, *args):
+    done = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True)
+    if done.returncode:
+        raise AssertionError(done.stderr)
+    return done.stdout.strip()
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as out:
+        out.write(text)
+
+
+def read(path):
+    with open(path) as source:
+        return source.read()
+
+
+def load(root):
+    tool = importlib.util.module_from_spec(SPEC)
+    SPEC.loader.exec_module(tool)
+    replace(tool, HOME=root, BASE=f"{root}/base", SIGNING=f"{root}/none")
+    return tool
+
+
+def replace(tool, **values):
+    for name, value in values.items():
+        setattr(tool, name, value)
+
+
+def make_harmless(tool, root):
+    replace(
+        tool,
+        APP=f"{root}/Applications/T3.app",
+        DATA=f"{root}/t3/userdata",
+        SUPPORT=f"{root}/support",
+        copy_from_dmg=lambda dmg, target: tool.clone(f"{root}/new.app", target),
+        requirement=lambda app: 'identifier "com.t3tools.t3code"',
+        app_processes=lambda: [],
+        database_users=lambda: [],
+        quit_app=lambda: None,
+        open_app=lambda: None,
+        came_up=lambda since: True,
+        room_for=lambda size: None,
+    )
+
+
+def die_at(root, action, name, count):
+    tool, calls = load(root), []
+    make_harmless(tool, root)
+    real = getattr(tool, name)
+
+    def last(*args):
+        calls.append(args)
+        if len(calls) > int(count):
+            os._exit(9)
+        return real(*args)
+
+    setattr(tool, name, last)
+    getattr(tool, action)(False)
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="t3-update-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.tool = load(self.root)
+
+    def set(self, **values):
+        replace(self.tool, **values)
+
+    def quiet(self, action, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            action(*args)
+        return out.getvalue()
+
+
+class Merging(Case):
+    def setUp(self):
+        super().setUp()
+        self.up, self.repo = f"{self.root}/up", f"{self.root}/repo"
+        os.makedirs(self.up)
+        git(self.up, "init", "-b", "main")
+        for name, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            git(self.up, "config", name, value)
+        self.release({"a.txt": "one\n", "b.txt": "one\n"}, "v0.1.18")
+        git(self.root, "clone", "-o", "upstream", self.up, self.repo)
+        for name, value in (("user.name", "t"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")):
+            git(self.repo, "config", name, value)
+        git(self.repo, "switch", "-c", "drew")
+        write(f"{self.repo}/a.txt", "ours\n")
+        git(self.repo, "commit", "-am", "ours")
+        self.set(REPO=self.repo)
+        self.old = git(self.repo, "rev-parse", "drew")
+
+    def release(self, files, tag):
+        for name, text in files.items():
+            write(f"{self.up}/{name}", text)
+        git(self.up, "add", ".")
+        git(self.up, "commit", "-m", tag)
+        git(self.up, "tag", tag)
+
+    def test_nothing_newer(self):
+        git(self.up, "tag", "v0.1.19-nightly.20270101.1")
+        said = self.quiet(self.tool.update, False, False)
+        self.assertIn("nothing newer", said)
+        self.assertFalse(os.path.exists(f"{self.repo}-update"))
+
+    def test_versions_compare_as_numbers(self):
+        self.release({"b.txt": "nine\n"}, "v0.1.9")
+        self.assertEqual(self.tool.newest_release(), "v0.1.18")
+
+    def test_clean_merge_leaves_the_branch_until_built(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        folder = self.tool.merge(self.tool.newest_release())
+        self.assertEqual((read(f"{folder}/a.txt"), read(f"{folder}/b.txt")), ("ours\n", "two\n"))
+        self.assertEqual(git(folder, "log", "-1", "--format=%B"), "[sw] Merge T3 Code v0.1.19")
+        self.assertEqual(git(self.repo, "rev-parse", "drew"), self.old)
+        self.quiet(self.tool.take_into_branch, git(folder, "rev-parse", "HEAD"))
+        self.assertEqual(read(f"{self.repo}/b.txt"), "two\n")
+
+    def test_conflict_names_files_and_resumes(self):
+        self.release({"a.txt": "theirs\n"}, "v0.1.19")
+        tag = self.tool.newest_release()
+        for _ in range(2):
+            with self.assertRaisesRegex(self.tool.Stop, r"conflicts in:\n  a\.txt\n"):
+                self.tool.merge(tag)
+        folder = f"{self.repo}-update"
+        git(folder, "commit", "-am", "left in")
+        with self.assertRaisesRegex(self.tool.Stop, "conflict markers"):
+            self.tool.merge(tag)
+        write(f"{folder}/a.txt", "both\n")
+        with self.assertRaisesRegex(self.tool.Stop, "not committed"):
+            self.tool.merge(tag)
+        git(folder, "commit", "-am", "resolved")
+        write(f"{self.repo}/c.txt", "later\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-m", "later work")
+        self.tool.merge(tag)
+        self.assertEqual((read(f"{folder}/a.txt"), read(f"{folder}/c.txt")), ("both\n", "later\n"))
+
+    def test_failed_build_moves_nothing(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        with mock.patch.object(self.tool, "build", side_effect=self.tool.Stop("no")), mock.patch("os.nice"):
+            with self.assertRaises(self.tool.Stop):
+                self.quiet(self.tool.update, False, False)
+        self.assertEqual(git(self.repo, "rev-parse", "drew"), self.old)
+
+
+class Swapping(Case):
+    def setUp(self):
+        super().setUp()
+        self.app, self.data = f"{self.root}/Applications/T3.app", f"{self.root}/t3/userdata"
+        self.support = f"{self.root}/support"
+        make_harmless(self.tool, self.root)
+        self.make_app(self.app, "old")
+        self.make_app(f"{self.root}/new.app", "new")
+        write(f"{self.data}/settings.json", "old settings")
+        write(f"{self.data}/secrets/key", "secret")
+        write(f"{self.support}/Preferences", "old")
+        self.chats = sqlite3.connect(f"{self.data}/statev2.sqlite")
+        self.chats.execute("pragma journal_mode=wal")
+        self.chats.execute("create table orchestration_v2_projection_threads (title)")
+        self.add_chat("before")
+        write(f"{self.root}/base/releases/r/T3.dmg", "dmg")
+        record = {"tag": "v0.1.19", "commit": "c" * 40, "built": 1, "sha256": self.tool.file_hash(f"{self.root}/base/releases/r/T3.dmg")}
+        self.tool.write_json(f"{self.root}/base/releases/r/release.json", record)
+        self.opened = []
+        self.set(open_app=lambda: self.opened.append(self.which()))
+
+    def make_app(self, app, text):
+        write(f"{app}/Contents/MacOS/T3", f"#!/bin/sh\necho {text}\n")
+        os.chmod(f"{app}/Contents/MacOS/T3", 0o755)
+        with open(f"{app}/Contents/Info.plist", "wb") as out:
+            plistlib.dump({"CFBundleIdentifier": "com.t3tools.t3code", "CFBundleExecutable": "T3"}, out)
+        subprocess.run(["codesign", "-s", "-", app], check=True, capture_output=True)
+
+    def which(self):
+        return subprocess.run([f"{self.app}/Contents/MacOS/T3"], capture_output=True, text=True).stdout.strip()
+
+    def add_chat(self, title):
+        self.chats.execute("insert into orchestration_v2_projection_threads values (?)", (title,))
+        self.chats.commit()
+
+    def titles(self, path=None):
+        connection = sqlite3.connect(path or f"{self.data}/statev2.sqlite")
+        found = [row[0] for row in connection.execute("select title from orchestration_v2_projection_threads")]
+        connection.close()
+        return found
+
+    def saved(self):
+        return self.tool.newest("saved", "saved.json")
+
+    def test_install_and_undo_keep_every_chat(self):
+        self.quiet(self.tool.install, False)
+        self.assertEqual((self.which(), self.opened), ("new", ["new"]))
+        place = self.saved()[0]
+        self.assertFalse(os.path.exists(f"{place}/userdata/secrets"))
+        self.add_chat("after")
+        self.chats.close()
+        write(f"{self.data}/settings.json", "new settings")
+        with self.assertRaisesRegex(self.tool.Stop, "installed already"):
+            self.tool.install(False)
+        self.quiet(self.tool.undo, False)
+        self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
+        self.assertEqual(read(f"{self.data}/settings.json"), "old settings")
+        self.assertEqual(read(f"{self.data}/secrets/key"), "secret")
+        aside = next(f"{place}/{name}" for name in os.listdir(place) if name.startswith("replaced-"))
+        self.assertEqual(self.titles(f"{aside}/userdata/statev2.sqlite"), ["before", "after"])
+        self.assertTrue(os.path.isdir(f"{aside}/new.app"))
+        with self.assertRaisesRegex(self.tool.Stop, "nothing to undo"):
+            self.tool.undo(False)
+
+    def test_install_that_fails_anywhere_changes_nothing(self):
+        for step in ("quit_app", "save_data", "clone", "must_be_closed", "exchange", "code_hash", "write_json"):
+            with self.subTest(step):
+                real = getattr(self.tool, step)
+                broken = mock.Mock(side_effect=OSError(1, step))
+                if step == "clone":
+                    broken = lambda a, b: real(a, b) if a != self.app else (_ for _ in ()).throw(OSError(1, step))
+                with mock.patch.object(self.tool, step, broken), self.assertRaises(OSError):
+                    self.quiet(self.tool.install, False)
+                self.assertEqual((self.which(), self.titles(), self.saved()), ("old", ["before"], []))
+                self.assertEqual(self.opened.pop(), "old")
+
+    def test_a_bad_app_after_the_swap_goes_back(self):
+        real, seen = self.tool.verify, []
+
+        def verify(app, signed_like=None):
+            if app == self.app and self.which() == "new":
+                seen.append(app)
+                raise self.tool.Stop("damaged")
+            real(app, signed_like)
+
+        with mock.patch.object(self.tool, "verify", verify), self.assertRaises(self.tool.Stop):
+            self.quiet(self.tool.install, False)
+        self.assertEqual((len(seen), self.which(), self.saved()), (1, "old", []))
+
+    def test_undo_that_fails_puts_all_back(self):
+        self.quiet(self.tool.install, False)
+        self.add_chat("after")
+        self.chats.close()
+        for step in ("quit_app", "must_be_closed", "write_json", "exchange", "must_not_run"):
+            with self.subTest(step):
+                broken = mock.Mock(side_effect=OSError(1, step))
+                with mock.patch.object(self.tool, step, broken), self.assertRaises(OSError):
+                    self.quiet(self.tool.undo, False)
+                self.assertEqual((self.which(), self.titles()), ("new", ["before", "after"]))
+                self.assertEqual(read(f"{self.support}/Preferences"), "old")
+                self.assertEqual(len(self.saved()), 1)
+
+    def test_a_kill_around_the_swap_is_settled(self):
+        self.quiet(self.tool.install, False)
+        place = self.saved()[0]
+        record = {**self.tool.read_json(f"{place}/saved.json"), "code_hash": self.tool.code_hash(self.app)}
+        os.remove(f"{place}/saved.json")
+        self.tool.write_json(f"{place}/pending.json", record)
+        self.tool.settle_interrupted()
+        self.assertEqual(self.saved(), [place])
+        os.remove(f"{place}/saved.json")
+        self.tool.write_json(f"{place}/pending.json", {**record, "code_hash": "other"})
+        self.tool.settle_interrupted()
+        self.assertEqual(self.saved(), [])
+
+    def killed(self, action, name, count):
+        call = [sys.executable, os.path.abspath(__file__), "die_at", self.root, action, name, str(count)]
+        done = subprocess.run(call, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 9, done.stderr)
+
+    def replaced(self, place):
+        return [f"{place}/{name}" for name in os.listdir(place) if name.startswith("replaced-")]
+
+    def test_an_undo_killed_between_swaps_is_finished_by_the_next(self):
+        self.quiet(self.tool.install, False)
+        self.add_chat("after")
+        self.chats.close()
+        for count in range(3):
+            with self.subTest(count):
+                self.killed("undo", "exchange", count)
+                self.assertIn(self.titles(), (["before"], ["before", "after"]))
+                self.assertEqual(self.which(), "new")
+        with self.assertRaisesRegex(self.tool.Stop, "cut short"):
+            self.tool.install(False)
+        place = self.saved()[0]
+        self.quiet(self.tool.undo, False)
+        self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
+        self.assertEqual(read(f"{self.data}/secrets/key"), "secret")
+        kept = [self.titles(f"{folder}/userdata/statev2.sqlite") for folder in self.replaced(place)]
+        self.assertIn(["before", "after"], kept)
+        self.assertFalse(os.path.exists(f"{place}/undoing.json"))
+
+    def test_undo_with_a_refused_way_back_loses_nothing(self):
+        self.quiet(self.tool.install, False)
+        self.add_chat("after")
+        self.chats.close()
+        real, calls = self.tool.exchange, []
+
+        def exchange(first, second):
+            calls.append(first)
+            if len(calls) in (2, 3):
+                raise OSError(1, "refused")
+            real(first, second)
+
+        with mock.patch.object(self.tool, "exchange", exchange), self.assertRaisesRegex(self.tool.Stop, "Not put back"):
+            self.quiet(self.tool.undo, False)
+        aside = self.replaced(self.saved()[0])[0]
+        self.assertEqual(self.titles(f"{aside}/userdata/statev2.sqlite"), ["before", "after"])
+        self.quiet(self.tool.undo, False)
+        self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
+
+    def test_t3_opened_during_an_undo_keeps_both_sides(self):
+        self.quiet(self.tool.install, False)
+        self.add_chat("after")
+        self.chats.close()
+        real, calls = self.tool.exchange, []
+
+        def exchange(first, second):
+            real(first, second)
+            calls.append(first)
+            if len(calls) == 3:
+                late = sqlite3.connect(f"{self.data}/statev2.sqlite")
+                late.execute("insert into orchestration_v2_projection_threads values ('late')")
+                late.commit()
+                late.close()
+                self.set(app_processes=lambda: [1])
+
+        self.set(exchange=exchange, quit_app=lambda: self.set(app_processes=lambda: []))
+        with self.assertRaisesRegex(self.tool.Stop, "opened again"):
+            self.quiet(self.tool.undo, False)
+        self.assertEqual((self.which(), self.titles()), ("new", ["before", "after"]))
+        kept = os.listdir(f"{self.root}/base/unfinished")
+        self.assertEqual(self.titles(f"{self.root}/base/unfinished/{kept[0]}/userdata/statev2.sqlite"), ["before", "late"])
+
+    def test_an_app_lost_right_after_the_swap_can_be_undone(self):
+        def lose(app):
+            os.rename(app, f"{self.root}/lost.app")
+
+        def damage(app):
+            write(f"{app}/Contents/MacOS/T3", "broken")
+
+        for harm in (lose, damage):
+            self.killed("install", "verify", 3)
+            self.assertEqual(self.which(), "new")
+            harm(self.app)
+            with self.assertRaisesRegex(self.tool.Stop, "--undo"):
+                self.tool.install(False)
+            self.quiet(self.tool.undo, False)
+            self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
+
+    def test_undo_without_an_app(self):
+        self.quiet(self.tool.install, False)
+        self.chats.close()
+        shutil.rmtree(self.app)
+        self.quiet(self.tool.undo, False)
+        self.assertEqual(self.which(), "old")
+
+    def test_refusals(self):
+        self.set(app_processes=lambda: [1])
+        for answer in (["a chat"], sqlite3.OperationalError("no such table")):
+            busy = mock.Mock(side_effect=answer) if isinstance(answer, Exception) else lambda: answer
+            for action in (self.tool.install, self.tool.undo):
+                self.set(busy_chats=busy)
+                with self.subTest(f"{action.__name__} {answer}"), self.assertRaises(self.tool.Stop):
+                    self.quiet(action, False)
+        self.assertEqual((self.which(), self.opened), ("old", []))
+
+    def test_changed_dmg_and_dry_runs(self):
+        self.quiet(self.tool.install, True)
+        self.assertEqual((self.which(), self.saved(), self.opened), ("old", [], []))
+        write(f"{self.root}/base/releases/r/T3.dmg", "other")
+        with self.assertRaisesRegex(self.tool.Stop, "not the file"):
+            self.tool.install(False)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["die_at"]:
+        die_at(*sys.argv[2:])
+    else:
+        unittest.main()
