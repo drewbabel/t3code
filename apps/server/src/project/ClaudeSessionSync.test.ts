@@ -221,7 +221,7 @@ it.effect("brings in a chat once when two Claude accounts share one folder", () 
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const { append, claudeHomes, home, line, linkedHome } = yield* makeSync();
-    expect(yield* claudeHomes).toEqual([home]);
+    expect(yield* claudeHomes).toEqual([{ ...home, showChats: true }]);
 
     yield* append(line("u1", "user", "Fix it"));
     yield* append(line("a1", "assistant", "Fixed"), linkedHome);

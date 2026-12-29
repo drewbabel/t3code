@@ -15,6 +15,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstanceConfig,
+  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import {
   ClaudeSettings,
@@ -336,9 +337,11 @@ export type AgentSessionSkipReason =
 export interface ClaudeHome {
   readonly homePath: string;
   readonly providerInstanceId: ProviderInstanceId;
+  /** False only when every account that uses the folder keeps its chats out of thread lists. */
+  readonly showChats: boolean;
 }
 
-export interface LiveClaudeTranscript extends ClaudeHome {
+export interface LiveClaudeTranscript extends Omit<ClaudeHome, "showChats"> {
   readonly filePath: string;
   readonly cwd: string;
   readonly mtimeMs: number;
@@ -2354,10 +2357,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
-    const bySource = new Map<
-      AgentSessionSource,
-      Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
-    >();
+    const bySource = new Map<AgentSessionSource, Array<ClaudeHome>>();
     for (const source of ["claudeAgent", "codex", "pi"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
@@ -2380,12 +2380,15 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      // The first account of a folder owns it, so one that shows its chats goes before one that hides them.
       instances.sort((left, right) => {
+        const hidden = (config: ProviderInstanceConfig) =>
+          providerInstanceShowsChats(config) ? 0 : 1;
         const leftDefault = left.instanceId === source ? 0 : 1;
         const rightDefault = right.instanceId === source ? 0 : 1;
-        return leftDefault - rightDefault;
+        return hidden(left.config) - hidden(right.config) || leftDefault - rightDefault;
       });
-      const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
+      const homes: Array<ClaudeHome> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
@@ -2434,7 +2437,11 @@ export const make = Effect.gen(function* () {
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+        homes.push({
+          homePath,
+          providerInstanceId: instanceId,
+          showChats: providerInstanceShowsChats(instance),
+        });
       }
 
       bySource.set(source, homes);

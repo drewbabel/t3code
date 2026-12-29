@@ -1128,6 +1128,52 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
     );
   });
 
+  describe("claudeHomes", () => {
+    it.effect("shows a folder's chats if any account that uses it does", () =>
+      Effect.gen(function* () {
+        const [ownHome, hiddenHome, sharedHome] = yield* Effect.all([
+          makeTempDir("t3code-claude-own-"),
+          makeTempDir("t3code-claude-hidden-"),
+          makeTempDir("t3code-claude-shared-"),
+        ]);
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const homes = yield* Effect.gen(function* () {
+          const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+          return yield* scanner.claudeHomes;
+        }).pipe(
+          Effect.provide(
+            layerScannerTest({
+              claudeHomePath: ownHome,
+              codexHomePath: ownHome,
+              providerInstances: {
+                [ProviderInstanceId.make("hidden")]: {
+                  driver,
+                  showChats: false,
+                  config: { homePath: hiddenHome },
+                },
+                [ProviderInstanceId.make("shared_hidden")]: {
+                  driver,
+                  showChats: false,
+                  config: { homePath: sharedHome },
+                },
+                [ProviderInstanceId.make("shared_shown")]: {
+                  driver,
+                  showChats: true,
+                  config: { homePath: sharedHome },
+                },
+              },
+            }),
+          ),
+        );
+        expect(homes).toEqual([
+          { homePath: ownHome, providerInstanceId: "claudeAgent", showChats: true },
+          { homePath: sharedHome, providerInstanceId: "shared_shown", showChats: true },
+          { homePath: hiddenHome, providerInstanceId: "hidden", showChats: false },
+        ]);
+      }),
+    );
+  });
+
   describe("recentThreads", () => {
     it.effect("imports Codex conversations stored only as zstd-compressed rollouts", () =>
       Effect.gen(function* () {

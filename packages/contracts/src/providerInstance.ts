@@ -83,9 +83,16 @@ export const ProviderInstanceConfig = Schema.Struct({
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
+  /** False keeps the account's threads out of thread lists and the account out of automatic picks. */
+  showChats: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
+
+/** Read `showChats` only through this: unset means shown. */
+export const providerInstanceShowsChats = (
+  instance: Pick<ProviderInstanceConfig, "showChats"> | undefined,
+): boolean => instance?.showChats !== false;
 
 /** The user's answer recorded on an instance; a default instance with no entry gets one. */
 export const withProviderUsageAccess = (
