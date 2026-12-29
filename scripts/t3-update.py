@@ -222,7 +222,8 @@ def check(folder, tag, env, tools):
         room = {"HOME": f"{os.path.realpath(spot)}/home", "TMPDIR": f"{os.path.realpath(spot)}/tmp"}
         for path in room.values():
             os.mkdir(path)
-        logged("checks", command, folder, {**env, **room})
+        browsers = {"PLAYWRIGHT_BROWSERS_PATH": f"{HOME}/Library/Caches/ms-playwright"}
+        logged("checks", command, folder, {**env, **browsers, **room})
 
 
 def requirement(app):
