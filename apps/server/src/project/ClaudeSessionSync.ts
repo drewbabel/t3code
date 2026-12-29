@@ -340,12 +340,12 @@ export const make = Effect.gen(function* () {
     const startedHere = !threadId.startsWith("import:");
     const createdAtMs = DateTime.toEpochMillis(thread.createdAt);
     // Own turns already stored
-    const messages = startedHere
-      ? read.messages.filter(
-          ({ entrypoint, message }) =>
-            entrypoint === "cli" && Date.parse(message.createdAt) > createdAtMs,
-        )
-      : read.messages;
+    const seen = new Set<string>();
+    const messages = read.messages.filter(({ key, entrypoint, message }) => {
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return !startedHere || (entrypoint === "cli" && Date.parse(message.createdAt) > createdAtMs);
+    });
     const storedIds = new Set<string>(stored.map(({ id }) => id));
     let added = messages.filter(({ key }) => !storedIds.has(`${threadId}:${key}`));
     // Refills capped imports
@@ -541,7 +541,10 @@ export const make = Effect.gen(function* () {
           const source = yield* findSource(threadId, filePath);
           if (source !== undefined && isUnchanged(source, identity)) return;
           const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
-          if (thread.deletedAt !== null) {
+          const account = transcript.accounts.find(
+            ({ providerInstanceId }) => providerInstanceId === thread.providerInstanceId,
+          );
+          if (thread.deletedAt !== null || account?.showChats === false) {
             skipUntilMs.set(filePath, Infinity);
             return;
           }
