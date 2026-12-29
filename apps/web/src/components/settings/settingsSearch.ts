@@ -1337,6 +1337,7 @@ const SETTINGS_ROWS = [
     to: "/settings/providers",
     searchTerms: [
       msg("Show in Usage"),
+      msg("Show chats in sidebar"),
       msg("Native sessions"),
       msg({ context: "settings field, the program a provider runs" })`Command`,
       msg("Display name"),

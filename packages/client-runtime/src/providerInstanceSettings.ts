@@ -458,6 +458,14 @@ export function withProviderEnvironment(
   return named.length > 0 ? { ...rest, environment: named } : rest;
 }
 
+export function withProviderChatsShown(
+  instance: ProviderInstanceConfig,
+  shown: boolean,
+): ProviderInstanceConfig {
+  const { showChats: _omit, ...rest } = instance;
+  return shown ? rest : { ...rest, showChats: false };
+}
+
 /**
  * Replaces the variables that have no field of their own. One named like a field takes its place,
  * so a name is never saved twice: the last would win while the field shows the first.

@@ -135,6 +135,7 @@ export interface NewProviderDraft {
   readonly config: Record<string, unknown> | undefined;
   /** Only a local ACP command takes some before it is added. */
   readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined;
+  readonly showChats?: boolean;
 }
 
 const newProviderDraft = (
@@ -240,6 +241,7 @@ export function newProviderInstance(draft: NewProviderDraft): ProviderInstanceCo
     ...(accentColor ? { accentColor } : {}),
     ...(config !== undefined && Object.keys(config).length > 0 ? { config } : {}),
     ...(environment.length > 0 ? { environment } : {}),
+    ...(draft.showChats === false ? { showChats: false } : {}),
   };
 }
 

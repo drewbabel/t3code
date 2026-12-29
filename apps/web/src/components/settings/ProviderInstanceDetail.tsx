@@ -21,6 +21,7 @@ import {
   withProviderEnvironment,
   missingProviderProgram,
   signInKeyText,
+  withProviderChatsShown,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
 import type { AcpRegistryUrlAuthAction } from "@t3tools/contracts/acpRegistry";
@@ -31,6 +32,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
   type ProviderInstanceId,
+  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
@@ -304,6 +306,7 @@ export function ProviderInstanceDetail({
     onUpdate(withProviderEnvironment(instance, environment));
   const nameSave = useSaveFeedback();
   const usageSave = useSaveFeedback();
+  const showChatsSave = useSaveFeedback();
   const accountRows = account({
     signInKey: signInKey && { ...signInKey, onUse: () => setEnteringKey(true) },
     keyRow:
@@ -639,6 +642,30 @@ export function ProviderInstanceDetail({
             }
           />
         ) : null}
+        <SettingsRow
+          title={
+            <>
+              <T>Show chats in sidebar</T>
+              <SaveMark status={showChatsSave.status} />
+            </>
+          }
+          description={
+            <T>
+              When off, this account's chats stay out of the sidebar, and T3 Code uses the account
+              only when you pick it.
+            </T>
+          }
+          control={
+            <Switch
+              checked={providerInstanceShowsChats(instance)}
+              disabled={readOnly}
+              onCheckedChange={(checked) =>
+                showChatsSave.track(onUpdate(withProviderChatsShown(instance, checked)))
+              }
+              aria-label={gt`Show ${{ provider: name }} chats in sidebar`}
+            />
+          }
+        />
       </SettingsSection>
 
       <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>

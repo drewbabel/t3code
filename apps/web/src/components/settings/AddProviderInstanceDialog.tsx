@@ -51,6 +51,7 @@ import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
@@ -106,6 +107,7 @@ interface Draft {
   readonly instanceIdOverride: string | null;
   readonly config: Record<string, unknown> | undefined;
   readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
+  readonly showChats: boolean;
 }
 
 const newDraft = (choice: Choice): Draft => ({
@@ -119,6 +121,7 @@ const newDraft = (choice: Choice): Draft => ({
         ? { source: "local", commandArgs: [] }
         : undefined,
   environment: [],
+  showChats: true,
 });
 
 function ProviderOptionGrid({
@@ -710,6 +713,17 @@ export function AddProviderInstanceDialog({
                             value={draft.accentColor || undefined}
                             onCommit={(accentColor) => updateDraft({ accentColor })}
                             layout="inline"
+                          />
+                        }
+                      />
+                      <SettingsRow
+                        title={gt`Show chats in sidebar`}
+                        description={gt`When off, this account's chats stay out of the sidebar, and T3 Code uses the account only when you pick it.`}
+                        control={
+                          <Switch
+                            checked={draft.showChats}
+                            onCheckedChange={(showChats) => updateDraft({ showChats })}
+                            aria-label={gt`Show chats in sidebar`}
                           />
                         }
                       />
