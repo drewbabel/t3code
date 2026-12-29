@@ -23,6 +23,7 @@ CLAUDE_CONFIG_DIR=~/.claude_personal claude auth login
 Add a second Claude instance with **Add provider** in **Settings → Providers**, pointing **Config folder** to `~/.claude_personal` (leave empty for the default directory). Always use `CLAUDE_CONFIG_DIR` rather than `HOME` so system keychain paths stay intact.
 
 - Existing threads can only switch between Claude instances sharing the same config directory.
+- Turn off **Show chats in sidebar** on an account to keep its chats out of the sidebar. They are not deleted, search and links still open them, and turning it on brings them back. T3 Code then uses that account only when you pick it, never as a default or a fallback.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
