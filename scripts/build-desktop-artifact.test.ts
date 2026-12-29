@@ -367,6 +367,31 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect.each([
+    {
+      env: { T3CODE_MACOS_LOCAL_SIGNING_DIR: "/keys" },
+      signed: false,
+      script: "sign-macos-local.ts",
+    },
+    { env: { T3CODE_MACOS_LOCAL_SIGNING_DIR: "/keys" }, signed: true, script: "sign-macos.ts" },
+    { env: {}, signed: false, script: undefined },
+  ])("signs a Mac build with $script (signed=$signed)", ({ env, signed, script }) =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.33",
+        signed,
+        false,
+        undefined,
+        undefined,
+      );
+      const mac = config.mac as { readonly sign?: string; readonly identity?: string };
+      assert.equal(mac.sign?.split("/").at(-1), script);
+      assert.equal(mac.identity, script === "sign-macos-local.ts" ? "-" : undefined);
+    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>
