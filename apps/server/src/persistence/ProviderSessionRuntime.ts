@@ -55,6 +55,13 @@ export class ProviderSessionRuntimeRepository extends Context.Service<
       input: RecordImportedTranscriptInput,
     ) => Effect.Effect<void, ProviderSessionRuntimeRepositoryError>;
 
+    readonly find: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      Option.Option<ProviderSessionRuntime>,
+      ProviderSessionRuntimeRepositoryError
+    >;
+
     readonly findImported: (
       driver: ProviderDriverKind,
       providerSessionId: string,
@@ -218,6 +225,26 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const findRuntimeRow = SqlSchema.findOneOption({
+    Request: Schema.Struct({ threadId: ThreadId }),
+    Result: ProviderSessionRuntimeDbRowSchema,
+    execute: ({ threadId }) =>
+      sql`
+        SELECT
+          thread_id AS "threadId",
+          provider_name AS "providerName",
+          provider_instance_id AS "providerInstanceId",
+          adapter_key AS "adapterKey",
+          runtime_mode AS "runtimeMode",
+          status,
+          last_seen_at AS "lastSeenAt",
+          resume_cursor_json AS "resumeCursor",
+          runtime_payload_json AS "runtimePayload"
+        FROM provider_session_runtime
+        WHERE thread_id = ${threadId}
+      `,
+  });
+
   const listRuntimeRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: ProviderSessionRuntimeRawDbRowSchema,
@@ -276,6 +303,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const find: ProviderSessionRuntimeRepository["Service"]["find"] = (threadId) =>
+    findRuntimeRow({ threadId }).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "ProviderSessionRuntimeRepository.find:query",
+          "ProviderSessionRuntimeRepository.find:decodeRow",
+          { threadId },
+        ),
+      ),
+    );
+
   const list: ProviderSessionRuntimeRepository["Service"]["list"] = () =>
     listRuntimeRows(undefined).pipe(
       NodeSqliteClient.readOnly,
@@ -312,6 +351,7 @@ export const make = Effect.gen(function* () {
   return {
     upsert,
     recordImportedTranscript,
+    find,
     findImported,
     list,
   } satisfies ProviderSessionRuntimeRepository["Service"];

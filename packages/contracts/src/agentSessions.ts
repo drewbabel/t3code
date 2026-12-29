@@ -17,6 +17,9 @@ export const AgentSessionImportSource = Schema.Struct({
   // records stored a number.
   inode: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
   birthtimeMs: Schema.NullOr(Schema.Number),
+  // Set by session sync
+  tailHash: Schema.optional(Schema.String),
+  syncedTitle: Schema.optional(Schema.String),
 });
 export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
 
