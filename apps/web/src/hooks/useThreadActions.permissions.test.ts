@@ -328,6 +328,7 @@ function archivedShell(
     id,
     projectId: ProjectId.make("project"),
     title: "Archived worktree thread",
+    modelSelection: { instanceId: "claudeAgent" },
     worktreePath,
     lineage: lineage ?? { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
     session: null,
