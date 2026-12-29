@@ -10,6 +10,7 @@ import type {
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -74,6 +75,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       ]),
     ),
   });
+  const hiddenChatInstancesAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<ProviderInstanceId>>([]),
+  );
   return {
     registry: AtomRegistry.make(),
     snapshotAtom,
@@ -82,6 +86,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     shellStateAtom,
     threadFamilyAtom,
     threadGroupsEnabledAtom,
+    hiddenChatInstancesAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
@@ -89,12 +94,70 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       shellStateAtom,
       threadFamilyAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
+      hiddenChatInstancesAtom,
       threadGroupsEnabledAtom,
     }),
   };
 }
 
 describe("v2 thread shell lists", () => {
+  it("keeps an account's threads out of the arranged lists while its chats are hidden", () => {
+    const { registry, threads, snapshotAtom, hiddenChatInstancesAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const seat = ProviderInstanceId.make("claude_teams");
+    const onSeat = { modelSelection: { ...v2ThreadShell.modelSelection, instanceId: seat } };
+    const ids = {
+      own: ThreadId.make("own"),
+      pinned: ThreadId.make("pinned"),
+      settled: ThreadId.make("settled"),
+      task: ThreadId.make("task"),
+    };
+    const at = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        { ...v2ThreadShell, id: ids.own },
+        { ...v2ThreadShell, ...onSeat, id: ids.pinned, pinnedAt: at },
+        { ...v2ThreadShell, ...onSeat, id: ids.settled, settledOverride: "settled", settledAt: at },
+      ],
+    });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        {
+          ...v2ThreadShell,
+          id: ids.task,
+          delegatedFrom: { environmentId, threadId: ids.pinned, title: "Pinned" },
+        },
+      ],
+    });
+    const listed = (atom: Atom.Atom<ReadonlyArray<{ readonly id: string }>>) =>
+      registry.get(atom).map(({ id }) => id);
+    const arranged = () => [
+      listed(threads.quietThreadShellsAtom),
+      listed(threads.navigationThreadShellsAtom),
+    ];
+    const all = [ids.own, ids.pinned, ids.settled, ids.task];
+    const shown = [all, [ids.own, ids.pinned, ids.settled]];
+    expect(arranged()).toEqual(shown);
+
+    registry.set(hiddenChatInstancesAtom(environmentId), [seat]);
+    expect(arranged()).toEqual([
+      [ids.own, ids.task],
+      [ids.own, ids.task],
+    ]);
+    expect(listed(threads.visibleThreadShellsAtom)).toEqual(all);
+    expect(listed(threads.liveNavigationThreadShellsAtom)).toEqual(all);
+    expect(
+      registry.get(threads.threadShellAtom({ environmentId, threadId: ids.pinned }))?.archivedAt,
+    ).toBeNull();
+
+    registry.set(hiddenChatInstancesAtom(environmentId), []);
+    expect(arranged()).toEqual(shown);
+  });
+
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,

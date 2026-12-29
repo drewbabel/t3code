@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -281,6 +282,7 @@ const makeAtoms = Effect.fn(function* () {
   const shellState = Atom.make<AsyncResult.AsyncResult<EnvironmentShellState>>(
     AsyncResult.success(EMPTY_SHELL_STATE),
   );
+  const hiddenInstances = Atom.make<ReadonlyArray<ProviderInstanceId>>([]);
   const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
     Effect.sync(() => registry.dispose()),
   );
@@ -288,7 +290,12 @@ const makeAtoms = Effect.fn(function* () {
     replies,
     requests,
     requestLog,
-    atoms: createOlderSettledThreadAtoms(runtime, () => shellState),
+    atoms: createOlderSettledThreadAtoms(
+      runtime,
+      () => shellState,
+      () => hiddenInstances,
+    ),
+    hiddenInstances,
     registry,
     setShell: (state: Partial<EnvironmentShellState>) =>
       registry.set(shellState, AsyncResult.success({ ...EMPTY_SHELL_STATE, ...state })),
@@ -413,6 +420,43 @@ describe("createOlderSettledThreadAtoms", () => {
       const retried = yield* until(onePage, (pages) => pages.status === "ready");
       expect(retried.reads).toHaveLength(1);
       expect(retried.frontier).toBeNull();
+    }),
+  );
+
+  it.effect("a shelf neither counts nor reads threads of an account whose chats are hidden", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, hiddenInstances, setShell, until } =
+        yield* makeAtoms();
+      const seat = ProviderInstanceId.make("claude_teams");
+      const countOf = (count: number) =>
+        Effect.succeed({
+          snapshotSequence: 3,
+          threads: [],
+          counts: [{ projectId: project, count }],
+        });
+      setShell({
+        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
+        generation: 1,
+      });
+      registry.set(hiddenInstances, [seat]);
+      const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 1 }]);
+      registry.mount(shelf);
+      const page = { snapshotSequence: 3, threads: [row("own", { settledDay: 9 })], counts: [] };
+      yield* Queue.offer(replies, Effect.succeed(page));
+      yield* until(shelf, (shown) => shown.get(environmentId)?.pages.reads.length === 1);
+      yield* TestClock.adjust("500 millis");
+      yield* Queue.offer(replies, countOf(12));
+      yield* until(shelf, (shown) => shown.get(environmentId)?.older?.counts.get(project) === 12);
+      expect(requests).toMatchObject([
+        { limit: 25, excludeInstanceIds: [seat] },
+        { limit: 0, excludeInstanceIds: [seat] },
+      ]);
+      expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
+
+      registry.set(hiddenInstances, []);
+      yield* Queue.offer(replies, Effect.succeed(page));
+      yield* until(shelf, (shown) => shown.get(environmentId)?.pages.reads.length === 1);
+      expect(registry.get(shelf).get(environmentId)?.older?.counts.get(project)).toBe(30);
     }),
   );
 

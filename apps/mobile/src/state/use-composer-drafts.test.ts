@@ -317,6 +317,7 @@ function modelReconciliationHarness(
     shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
     threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
     hiddenThreadTagsAtom: () => Atom.make(null),
+    hiddenChatInstancesAtom: () => Atom.make([]),
     threadGroupsEnabledAtom: () => Atom.make(true),
   });
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });

@@ -3686,6 +3686,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly name: string;
       readonly settledDay: number | null;
       readonly project?: string;
+      readonly account?: string;
       readonly subagent?: boolean;
       readonly workflowStep?: boolean;
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
@@ -3698,6 +3699,12 @@ it.effect("SQL list older settled threads below a cursor", () =>
           makeThread(id(input.name), now, {
             projectId: ProjectId.make(input.project ?? "project:a"),
             title: input.name,
+            ...(input.account && {
+              modelSelection: {
+                instanceId: ProviderInstanceId.make(input.account),
+                model: "claude-opus-5-5",
+              },
+            }),
             lineage: {
               parentThreadId: input.subagent === true ? id("b") : null,
               relationshipToParent: input.subagent === true ? "subagent" : null,
@@ -3781,6 +3788,21 @@ it.effect("SQL list older settled threads below a cursor", () =>
     assert.isTrue(step?.lineage.workflowStep);
     assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
     assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
+    yield* createThread({ name: "seat", project: "project:b", settledDay: 4, account: "seat" });
+    const others = { before, excludeInstanceIds: [ProviderInstanceId.make("seat")] };
+    assert.include((yield* list(before, 10)).threadIds, id("seat"));
+    assert.deepEqual(
+      (yield* store.listOlderSettledThreads({ ...others, limit: 10 })).threadIds,
+      (yield* list(before, 10)).threadIds.filter((threadId) => threadId !== id("seat")),
+    );
+    assert.deepEqual(
+      yield* store.listOlderSettledThreads({
+        ...others,
+        projectIds: [ProjectId.make("project:b")],
+        limit: 0,
+      }),
+      scoped,
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

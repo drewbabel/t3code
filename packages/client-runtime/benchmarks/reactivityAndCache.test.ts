@@ -315,6 +315,7 @@ const measureShellReactivityAndCacheWrites = Effect.fn("reactivityBenchmark.shel
             shellStateAtom: shellAtoms.stateValueAtom,
             threadFamilyAtom: familyAtom,
             hiddenThreadTagsAtom: hiddenTagsAtom,
+            hiddenChatInstancesAtom: () => Atom.make([]),
             threadGroupsEnabledAtom: groupsEnabledAtom,
           });
 
