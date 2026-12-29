@@ -10460,6 +10460,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           F.result({ result: "STARTED" }),
         ]);
         yield* h.awaitTerminal(1);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
 
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.claude.emitAndWait(F.assistantText("Covered. Waiting for the rest."));
@@ -11788,6 +11789,9 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             yield* h.startTurn("Run the build in the background.");
             yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
             yield* h.awaitTerminal(1);
+            assert.isTrue(yield* h.hasPendingBackgroundWork);
+            yield* TestClock.adjust("1 hour");
+            assert.isTrue(yield* h.hasPendingBackgroundWork);
 
             yield* h.claude.emitAndWait(wakeNotification);
             assert.lengthOf(h.continuationRequests, 0);

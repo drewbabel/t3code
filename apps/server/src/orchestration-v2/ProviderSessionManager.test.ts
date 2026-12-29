@@ -3447,6 +3447,54 @@ it.effect(
     }),
 );
 
+it.effect.each(["shell ends", "server stops"] as const)(
+  "ProviderSessionManagerV2 holds a session for its background shell until the %s",
+  (end) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const running = yield* Ref.make(true);
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-background-shell");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        for (let hour = 0; hour < 12; hour += 1) yield* TestClock.adjust("1 hour");
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        if (end === "server stops") return;
+        yield* Ref.set(running, false);
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            maxIdlePinMs: 2 * 60_000,
+            hasPendingBackgroundWork: Ref.get(running),
+            backgroundTasksEndWithProcess: true,
+            eventStreamsEnded,
+          }),
+        ),
+        Effect.scoped,
+      );
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }),
+);
+
 it.effect(
   "ProviderSessionManagerV2 defers idle release while a delegated task will still wake the thread",
   () =>
