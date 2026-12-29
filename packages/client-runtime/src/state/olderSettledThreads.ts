@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -246,6 +247,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   shellStateAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentShellState, E>>,
+  hiddenChatInstancesAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<ProviderInstanceId>>,
 ) {
   const shellStateValue = (state: AsyncResult.AsyncResult<EnvironmentShellState, E>) =>
     AsyncResult.getOrElse(state, () => null);
@@ -259,10 +263,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly generation: number;
       readonly before: string;
       readonly key: string;
+      readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
     }) {
       yield* Effect.sleep(COUNT_REREAD_DELAY);
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: { settledAt: input.before },
+        ...(input.excludeInstanceIds && { excludeInstanceIds: input.excludeInstanceIds }),
         limit: 0,
       });
     }),
@@ -278,10 +284,12 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly generation: number;
       readonly projectIds: ReadonlyArray<ProjectId> | null;
       readonly before: OrchestrationV2OlderSettledCursor;
+      readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
     }) {
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: input.before,
         ...(input.projectIds === null ? {} : { projectIds: input.projectIds }),
+        ...(input.excludeInstanceIds && { excludeInstanceIds: input.excludeInstanceIds }),
         limit: OLDER_SETTLED_PAGE_SIZE,
         compactShell: true,
         compactIds: true,
@@ -293,7 +301,14 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     readonly counts: OrchestrationV2OlderSettledThreadsPage["counts"];
   }) => new Map(source.counts.map(({ projectId, count }) => [projectId, count] as const));
 
-  const olderSettledAtom = Atom.family((environmentId: EnvironmentId) => {
+  const exclusion = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
+    instanceIds.length > 0 ? { excludeInstanceIds: instanceIds } : {};
+
+  const countedAtom = Atom.family((countedKey: string) => {
+    const [environmentId, excluded] = JSON.parse(countedKey) as [
+      EnvironmentId,
+      ReadonlyArray<ProviderInstanceId>,
+    ];
     let generation = -1;
     // The key of the first state seen this generation, when that state is the snapshot itself.
     let snapshotKey: string | null = null;
@@ -339,12 +354,19 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         lastRead = null;
       }
       // Generation 0 is a cached shell: no reads until this session's first snapshot.
-      if (key === snapshotKey || state.generation === 0) return fromSnapshot;
+      if ((key === snapshotKey && excluded.length === 0) || state.generation === 0) {
+        return fromSnapshot;
+      }
       const read = selectEnvironmentQueryData(
         get(
           countReadAtom({
             environmentId,
-            input: { generation: state.generation, before: cut.before, key },
+            input: {
+              generation: state.generation,
+              before: cut.before,
+              key,
+              ...exclusion(excluded),
+            },
           }),
         ),
       );
@@ -353,8 +375,10 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         lastRead = { ...fromSnapshot, counts: countsOf(read) };
       }
       return lastRead ?? fromSnapshot;
-    }).pipe(Atom.withLabel(`environment-older-settled:${environmentId}`));
+    }).pipe(Atom.withLabel(`environment-older-settled:${countedKey}`));
   });
+  const olderSettledAtom = (environmentId: EnvironmentId) =>
+    countedAtom(JSON.stringify([environmentId, []]));
 
   const pagesKey = (scope: OlderSettledScope, pages: number) =>
     JSON.stringify([
@@ -389,12 +413,13 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       if (state === null || cut === undefined || state.generation === 0) return keep(NO_PAGES);
       let frontier: OrchestrationV2OlderSettledCursor = { settledAt: cut.before };
       if (pages === 0) return keep({ reads: [], frontier, status: "ready" });
+      const excluded = exclusion(get(hiddenChatInstancesAtom(environmentId)));
       const reads: OrchestrationV2ThreadFamily[] = [];
       for (let index = 0; index < pages; index += 1) {
         const result = get(
           pageReadAtom({
             environmentId,
-            input: { generation: state.generation, projectIds, before: frontier },
+            input: { generation: state.generation, projectIds, before: frontier, ...excluded },
           }),
         );
         const page = selectEnvironmentQueryData(result);
@@ -465,7 +490,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       const shelf = new Map<EnvironmentId, OlderSettledShelfEnvironment>();
       let changed = previous.size !== entries.length;
       for (const [environmentId, pagesKey] of entries) {
-        const older = get(olderSettledAtom(environmentId as EnvironmentId));
+        const hidden = get(hiddenChatInstancesAtom(environmentId as EnvironmentId));
+        const older = get(countedAtom(JSON.stringify([environmentId, hidden])));
         const pages = get(pagesAtom(pagesKey));
         const prior = previous.get(environmentId as EnvironmentId);
         changed ||= prior?.older !== older || prior.pages !== pages;
@@ -492,6 +518,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
           generation: state.generation,
           projectIds: scope.projectIds === null ? null : [...scope.projectIds].sort(),
           before: result.frontier,
+          ...exclusion(registry.get(hiddenChatInstancesAtom(scope.environmentId))),
         },
       }),
     );

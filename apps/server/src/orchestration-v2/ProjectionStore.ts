@@ -896,6 +896,7 @@ export interface ActiveThreadPage {
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId> | undefined;
   readonly limit: number;
 }
 
@@ -15276,8 +15277,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
-      // Both indexes cover every field read here, so neither path seeks thread payloads.
+    )(function* ({ before, projectIds, excludeInstanceIds = [], limit }) {
+      // Covering without excluded accounts.
       const index =
         projectIds === undefined
           ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
@@ -15303,6 +15304,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND ${field("$.lineage.workflowStep")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
+          ${
+            excludeInstanceIds.length === 0
+              ? sql``
+              : sql`AND json_extract(t.payload_json, '$.modelSelection.instanceId')
+                  NOT IN ${sql.in(excludeInstanceIds)}`
+          }
       `;
       const belowCursor =
         before.threadId === undefined

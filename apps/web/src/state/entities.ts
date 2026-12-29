@@ -28,6 +28,7 @@ import type { EnvironmentId, NodeId, ThreadId, TurnItemId } from "@t3tools/contr
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
@@ -644,6 +645,12 @@ export function readThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
 
 export function readVisibleThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
   return appAtomRegistry.get(environmentThreadShells.visibleThreadShellsAtom);
+}
+
+export function readHiddenChatInstances(
+  environmentId: EnvironmentId,
+): ReadonlyArray<ProviderInstanceId> {
+  return appAtomRegistry.get(serverEnvironment.hiddenChatInstancesAtom(environmentId));
 }
 
 export function readDelegatedUnderParent(): ReadonlySet<string> {

@@ -58,6 +58,7 @@ import {
   readProject,
   readProjects,
   readThreadShell,
+  readHiddenChatInstances,
   readThreadShells,
   waitForThreadShell,
 } from "../state/entities";
@@ -778,8 +779,13 @@ export function useThreadActions() {
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const hiddenInstances = readHiddenChatInstances(threadRef.environmentId);
     const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads,
+      threads: threads.filter(
+        (entry) =>
+          entry.id === threadRef.threadId ||
+          !hiddenInstances.includes(entry.modelSelection.instanceId),
+      ),
       deletedThreadId: threadRef.threadId,
       deletedThreadIds,
       sortOrder: sidebarThreadSortOrder,

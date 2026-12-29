@@ -2,6 +2,7 @@ import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
@@ -525,6 +526,9 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<ReadonlyArray<string> | null>;
+  readonly hiddenChatInstancesAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<ProviderInstanceId>>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
 }) {
@@ -1296,8 +1300,24 @@ export function createEnvironmentThreadShellAtoms(input: {
     Atom.withLabel("environment-visible-thread-shell-list"),
   );
 
+  const withoutHiddenChats = (
+    source: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>,
+  ): Atom.Atom<ReadonlyArray<EnvironmentThreadShell>> =>
+    Atom.make((get) => {
+      const threads = get(source);
+      const hidden = new Map<EnvironmentId, ReadonlyArray<ProviderInstanceId>>();
+      for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+        const instances = get(input.hiddenChatInstancesAtom(environmentId));
+        if (instances.length > 0) hidden.set(environmentId, instances);
+      }
+      if (hidden.size === 0) return threads;
+      return threads.filter(
+        (thread) => !hidden.get(thread.environmentId)?.includes(thread.modelSelection.instanceId),
+      );
+    }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>));
+
   const quietThreadShellsAtom = quietRows(
-    visibleThreadShellsAtom,
+    withoutHiddenChats(visibleThreadShellsAtom),
     shellKey,
     sameQuietThreadShell,
   ).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
@@ -1309,12 +1329,16 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const environmentId of environmentIds) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
+        if (parent === undefined || !environmentIds.has(parent.environmentId)) continue;
+        const parentThread = get(environmentThreadIndexAtom(parent.environmentId)).get(
+          parent.threadId,
+        );
+        // Archived parents leave navigation.
         if (
-          parent !== undefined &&
-          environmentIds.has(parent.environmentId) &&
-          // An archived parent leaves navigation; its task there stays listed on its own.
-          get(environmentThreadIndexAtom(parent.environmentId)).get(parent.threadId)?.archivedAt ===
-            null
+          parentThread?.archivedAt === null &&
+          !get(input.hiddenChatInstancesAtom(parent.environmentId)).includes(
+            parentThread.modelSelection.instanceId,
+          )
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }
@@ -1370,7 +1394,7 @@ export function createEnvironmentThreadShellAtoms(input: {
   );
 
   const navigationThreadShellsAtom = quietRows(
-    liveNavigationThreadShellsAtom,
+    withoutHiddenChats(liveNavigationThreadShellsAtom),
     shellKey,
     sameQuietThreadShell,
   ).pipe(Atom.withLabel("environment-navigation-thread-shells"));

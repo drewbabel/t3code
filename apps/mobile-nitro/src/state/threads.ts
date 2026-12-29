@@ -62,6 +62,7 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+  serverEnvironment.hiddenChatInstancesAtom,
 );
 
 /** Threads of these projects the shell left out (older settled threads), for a removal confirm. */
@@ -159,6 +160,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  hiddenChatInstancesAtom: serverEnvironment.hiddenChatInstancesAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 });
 export const projectHasThreadsAtom = createProjectHasThreadsAtom({
@@ -282,6 +284,7 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
+  hiddenChatInstancesAtom: serverEnvironment.hiddenChatInstancesAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 }).navigationThreadShellsAtom;
 

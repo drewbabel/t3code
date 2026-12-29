@@ -8,6 +8,10 @@ import {
 } from "../errors/translatable.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
+import {
+  ProviderInstanceId,
+  providerInstanceShowsChats,
+} from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   type ServerConfig,
@@ -1250,6 +1254,21 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
   );
+  const hiddenChatInstancesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<ProviderInstanceId> => {
+      const instances = get(settingsValueAtom(environmentId))?.providerInstances ?? {};
+      return Object.entries(instances)
+        .filter(([, instance]) => !providerInstanceShowsChats(instance))
+        .map(([instanceId]) => ProviderInstanceId.make(instanceId))
+        .sort();
+    }).pipe(
+      Atom.withEquality(
+        (a: ReadonlyArray<ProviderInstanceId>, b: ReadonlyArray<ProviderInstanceId>) =>
+          a.length === b.length && a.every((instanceId, index) => instanceId === b[index]),
+      ),
+      Atom.withLabel(`environment-data:server:hidden-chat-instances:${environmentId}`),
+    ),
+  );
   /** Whether the environment's Labs → Thread groups setting is on. Off until its config loads. */
   const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
@@ -1603,6 +1622,7 @@ export function createServerEnvironmentAtoms<R, E>(
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
+    hiddenChatInstancesAtom,
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
