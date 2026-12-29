@@ -1070,6 +1070,10 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "a733e0f7d28857f7": "Senden, während dieser Chat in einem Terminal offen ist?",
+  "d6269187d82ae0cd": "Senden, während dieser Chat in einem anderen T3 Code offen ist?",
+  "896d7b5bb64f7a97": "Senden, während dieser Chat in einer anderen App offen ist?",
+  "fbaa9ffb75f8e766": "Wenn beide ihn fortsetzen, vergisst Claude die Nachrichten von einem der beiden. Schließe ihn zuerst dort.",
   "806f44c2bf6a1aa6": "T3 Code-Tools",
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",

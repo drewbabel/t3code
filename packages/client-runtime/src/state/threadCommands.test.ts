@@ -8,8 +8,11 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  ORCHESTRATION_V2_SESSION_IN_USE_CODE,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
+  OrchestrationV2DispatchCommandError,
+  type OrchestrationV2SessionPlace,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts/orchestrationV2";
@@ -109,6 +112,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly connected?: boolean;
+  readonly confirmSessionInUse?: (place: OrchestrationV2SessionPlace) => Promise<boolean>;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
   /** Another tab's writes to `storage`. */
@@ -231,7 +235,12 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
       ),
     ),
   );
-  const commands = createThreadEnvironmentAtoms(runtime, snapshotAtom, history);
+  const commands = createThreadEnvironmentAtoms(
+    runtime,
+    snapshotAtom,
+    history,
+    options?.confirmSessionInUse,
+  );
   const visibleAtom = commands.snapshotAtom(ENVIRONMENT_ID);
   registry.mount(visibleAtom);
   const pendingSyncAtom = commands.pendingSyncAtom(ENVIRONMENT_ID);
@@ -343,6 +352,57 @@ it.effect.each(["queue", "auto"] as const)(
       // The host may still have work to do after the commit that the thread showed.
       expect(h.cancelled).toEqual([]);
       yield* Deferred.succeed(pending.reply, { sequence: 4 });
+    }),
+);
+
+it.effect.each([true, false])(
+  "asks before it sends to a chat open elsewhere, and sends again only when confirmed (%s)",
+  (confirmed) =>
+    Effect.gen(function* () {
+      const asked: Array<OrchestrationV2SessionPlace> = [];
+      const h = yield* makeHarness({
+        confirmSessionInUse: async (place) => {
+          asked.push(place);
+          return confirmed;
+        },
+      });
+      const send = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.startTurn.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: {
+              threadId: THREAD_ID,
+              message: {
+                messageId: MessageId.make("message"),
+                role: "user",
+                text: "Continue",
+                attachments: [],
+              },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              dispatchMode: "start",
+            },
+          }),
+        ),
+      );
+      const refusal = new OrchestrationV2DispatchCommandError({
+        commandId: CommandId.make("refused"),
+        commandType: "message.dispatch",
+        message: "Not sent",
+        code: ORCHESTRATION_V2_SESSION_IN_USE_CODE,
+        openIn: "terminal",
+      });
+      const first = yield* Queue.take(h.requests);
+      expect(first.command).toMatchObject({ messageId: "message", allowSessionInUse: false });
+      yield* Deferred.fail(first.reply, refusal);
+      if (confirmed) {
+        const second = yield* Queue.take(h.requests);
+        expect(second.command).toMatchObject({ messageId: "message", allowSessionInUse: true });
+        yield* Deferred.succeed(second.reply, { sequence: 1 });
+      }
+      const result = yield* Fiber.join(send);
+      expect(result._tag).toBe(confirmed ? "Success" : "Failure");
+      expect(asked).toEqual(["terminal"]);
     }),
 );
 

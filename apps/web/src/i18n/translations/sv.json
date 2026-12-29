@@ -1064,6 +1064,10 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "a733e0f7d28857f7": "Skicka medan den här chatten är öppen i en terminal?",
+  "d6269187d82ae0cd": "Skicka medan den här chatten är öppen i en annan T3 Code?",
+  "896d7b5bb64f7a97": "Skicka medan den här chatten är öppen i en annan app?",
+  "fbaa9ffb75f8e766": "Om båda fortsätter den glömmer Claude meddelandena från en av dem. Stäng den där först.",
   "806f44c2bf6a1aa6": "T3 Code-verktyg",
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",

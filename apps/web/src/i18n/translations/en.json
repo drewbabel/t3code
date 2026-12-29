@@ -1032,6 +1032,10 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "a733e0f7d28857f7": "Send while this chat is open in a terminal?",
+  "d6269187d82ae0cd": "Send while this chat is open in another T3 Code?",
+  "896d7b5bb64f7a97": "Send while this chat is open in another app?",
+  "fbaa9ffb75f8e766": "If both continue it, Claude forgets the messages of one of them. Close it there first.",
   "806f44c2bf6a1aa6": "T3 Code tools",
   "4794fd5ae2302a97": [["count"], " always allowed"],
   "7d58eea9b7b3617b": "Could not synchronize environment data.",

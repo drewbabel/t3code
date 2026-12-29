@@ -11,6 +11,10 @@ import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  SESSION_IN_USE_TITLE,
+  SESSION_IN_USE_WARNING,
+} from "@t3tools/client-runtime/state/session-in-use";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -41,11 +45,14 @@ import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shar
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { msg } from "gt-i18n";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { m } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { confirmAlert } from "../ui/uikit.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -114,6 +121,13 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
+  (place) =>
+    confirmAlert({
+      title: m(SESSION_IN_USE_TITLE[place]),
+      message: m(SESSION_IN_USE_WARNING),
+      confirmTitle: m(msg("Send anyway")),
+      destructive: true,
+    }),
 );
 
 // The trial has no thread-tag filter setting, so no tag hides a thread.

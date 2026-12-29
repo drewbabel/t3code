@@ -238,6 +238,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
+  /** Whether to send although the Claude chat is open elsewhere; false when the user can be asked. */
+  readonly allowSessionInUse?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
   readonly resendAfterSocketLoss?: boolean;
   /**
@@ -1047,6 +1049,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           ? {}
           : { sourcePlanRef: input.sourceProposedPlan }),
         ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.allowSessionInUse === undefined
+          ? {}
+          : { allowSessionInUse: input.allowSessionInUse }),
         dispatchMode: { type: "start_immediately" },
       },
       resend,
@@ -1077,6 +1082,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
+      ...(input.allowSessionInUse === undefined
+        ? {}
+        : { allowSessionInUse: input.allowSessionInUse }),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       dispatchMode,
     },

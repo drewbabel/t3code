@@ -977,6 +977,10 @@ export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 /** On a failed run or a rejected command: background work blocks it until the user presses Stop. */
 export const ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE = "background_work_running";
+/** On a refused send: another process has the thread's Claude chat open. */
+export const ORCHESTRATION_V2_SESSION_IN_USE_CODE = "session_in_use";
+export const OrchestrationV2SessionPlace = Schema.Literals(["terminal", "t3-code", "other"]);
+export type OrchestrationV2SessionPlace = typeof OrchestrationV2SessionPlace.Type;
 
 /** What a run returned as data: a value the server accepted against the run's `outputSchema`. */
 export const OrchestrationV2RunOutput = Schema.Struct({
@@ -4045,6 +4049,11 @@ export const OrchestrationV2Command = Schema.Union([
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
+    /**
+     * Sends although another process has the Claude chat open. False from a client that can ask the
+     * user; absent from older clients, whose second send goes through.
+     */
+    allowSessionInUse: Schema.optional(Schema.Boolean),
     /** Asks the run for a result as data matching this JSON Schema. Never steers. */
     outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
     commandId: CommandId,
@@ -5132,6 +5141,8 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     detail: Schema.optional(Schema.String),
     /** Absent from older servers. */
     code: Schema.optional(Schema.String),
+    /** Where the chat is open, with the session in use code. */
+    openIn: Schema.optional(OrchestrationV2SessionPlace),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

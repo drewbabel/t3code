@@ -114,6 +114,7 @@
   "370aa14a5261f671": "Der PR-Worktree hat lokale Änderungen und konnte nicht auf den PR-Head aktualisiert werden. Löse sie, bevor du es erneut versuchst.",
   "bbc3826324ee9807": "Eine eingereihte Nachricht darf nicht leer sein.",
   "38e12614234123c2": "Sie wurde möglicherweise bereits gestartet. Deine Bearbeitung ist noch im Eingabefeld.",
+  "6613dec18998c6c2": "Trotzdem senden",
   "49413c094f376c9d": "Diese Umgebung konnte keine Nutzung melden.",
   "048e5d07e2ae001e": "Deine Transkriptionswahl hat sich geändert.",
   "a10ccb794f8ad2a5": "Installiere in Einstellungen → Spracheingabe ein Transkriptionsmodell für diese Umgebung und versuch es dann erneut.",
@@ -4176,6 +4177,10 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "a733e0f7d28857f7": "Senden, während dieser Chat in einem Terminal offen ist?",
+  "d6269187d82ae0cd": "Senden, während dieser Chat in einem anderen T3 Code offen ist?",
+  "896d7b5bb64f7a97": "Senden, während dieser Chat in einer anderen App offen ist?",
+  "fbaa9ffb75f8e766": "Wenn beide ihn fortsetzen, vergisst Claude die Nachrichten von einem der beiden. Schließe ihn zuerst dort.",
   "806f44c2bf6a1aa6": "T3 Code-Tools",
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",

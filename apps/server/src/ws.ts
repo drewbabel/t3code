@@ -72,6 +72,7 @@ import {
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
   OrchestrationV2SearchThreadError,
+  ORCHESTRATION_V2_SESSION_IN_USE_CODE,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
@@ -3342,13 +3343,19 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
-                    const code = dispatchErrorCode(detail);
+                    const openIn =
+                      cause._tag === "ThreadManagementSessionInUseError" ? cause.openIn : undefined;
+                    const code =
+                      openIn === undefined
+                        ? dispatchErrorCode(detail)
+                        : ORCHESTRATION_V2_SESSION_IN_USE_CODE;
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       ...(code === undefined ? {} : { code }),
+                      ...(openIn === undefined ? {} : { openIn }),
                       cause,
                     });
                   }),

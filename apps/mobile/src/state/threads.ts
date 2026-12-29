@@ -1,3 +1,7 @@
+import {
+  SESSION_IN_USE_TITLE,
+  SESSION_IN_USE_WARNING,
+} from "@t3tools/client-runtime/state/session-in-use";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
 import {
@@ -16,7 +20,9 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
+import { getMessages, msg } from "gt-react-native";
 
+import * as Dialog from "../components/ui/Dialog";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -43,6 +49,19 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
+  async (place) => {
+    const m = await getMessages();
+    return new Promise<boolean>((resolve) => {
+      void Dialog.confirm({
+        title: m(SESSION_IN_USE_TITLE[place]),
+        message: m(SESSION_IN_USE_WARNING),
+        confirmText: m(msg("Send anyway")),
+        destructive: true,
+        onCancel: () => resolve(false),
+        onConfirm: () => resolve(true),
+      });
+    });
+  },
 );
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(

@@ -1054,6 +1054,10 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "a733e0f7d28857f7": "Envoyer alors que cette discussion est ouverte dans un terminal ?",
+  "d6269187d82ae0cd": "Envoyer alors que cette discussion est ouverte dans un autre T3 Code ?",
+  "896d7b5bb64f7a97": "Envoyer alors que cette discussion est ouverte dans une autre app ?",
+  "fbaa9ffb75f8e766": "Si les deux la poursuivent, Claude oublie les messages de l’un des deux. Fermez-la d’abord là-bas.",
   "806f44c2bf6a1aa6": "Outils T3 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",

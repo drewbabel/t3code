@@ -114,6 +114,7 @@
   "370aa14a5261f671": "PR:ens worktree har lokala ändringar och kunde inte uppdateras till PR:ens head. Lös dem innan du försöker igen.",
   "bbc3826324ee9807": "Ett köat meddelande får inte vara tomt.",
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
+  "6613dec18998c6c2": "Skicka ändå",
   "49413c094f376c9d": "Den här miljön kunde inte rapportera användning.",
   "048e5d07e2ae001e": "Ditt transkriberingsval har ändrats.",
   "a10ccb794f8ad2a5": "Installera en transkriberingsmodell för den här miljön under Inställningar → Röst och försök sedan igen.",
@@ -4142,6 +4143,10 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "a733e0f7d28857f7": "Skicka medan den här chatten är öppen i en terminal?",
+  "d6269187d82ae0cd": "Skicka medan den här chatten är öppen i en annan T3 Code?",
+  "896d7b5bb64f7a97": "Skicka medan den här chatten är öppen i en annan app?",
+  "fbaa9ffb75f8e766": "Om båda fortsätter den glömmer Claude meddelandena från en av dem. Stäng den där först.",
   "806f44c2bf6a1aa6": "T3 Code-verktyg",
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",

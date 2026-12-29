@@ -1065,6 +1065,10 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "a733e0f7d28857f7": "Enviar enquanto este chat está aberto em um terminal?",
+  "d6269187d82ae0cd": "Enviar enquanto este chat está aberto em outro T3 Code?",
+  "896d7b5bb64f7a97": "Enviar enquanto este chat está aberto em outro app?",
+  "fbaa9ffb75f8e766": "Se os dois o continuarem, o Claude esquece as mensagens de um deles. Feche-o lá primeiro.",
   "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",

@@ -415,7 +415,7 @@ const runtimeOf = Effect.fn(function* (threadId: ThreadId) {
 });
 
 it.effect(
-  "ignores owned sessions, including archived and deleted threads, but imports other instances and unowned sessions",
+  "ignores owned sessions, including archived and deleted threads, but imports unowned sessions and other instances except for Claude",
   () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -438,6 +438,10 @@ it.effect(
         projections.getThreadRecords(id, ["providerThreads"]),
       );
       const otherInstance = candidate(
+        { ...CODEX_MODEL_SELECTION, instanceId: ProviderInstanceId.make("codex-other") },
+        active.source.providerSessionId,
+      );
+      const sameClaudeSession = candidate(
         { ...CLAUDE_MODEL_SELECTION, instanceId: ProviderInstanceId.make("claude-other") },
         archived.source.providerSessionId,
         "claudeAgent",
@@ -451,13 +455,14 @@ it.effect(
         archived,
         deleted,
         ownedPi,
+        sameClaudeSession,
         otherInstance,
         unowned,
         unownedPi,
       ]);
 
       expect(yield* importer.run).toEqual({ importedCount: 3, skippedCount: 0 });
-      for (const source of [active, archived, deleted, ownedPi]) {
+      for (const source of [active, archived, deleted, ownedPi, sameClaudeSession]) {
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
         expect(yield* events.read({ threadId }).pipe(Stream.runCollect)).toEqual([]);

@@ -81,6 +81,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { ClaudeSessionHolders, ThreadManagementSessionInUseError } from "./ClaudeSessionHolders.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
@@ -228,6 +229,8 @@ export interface ThreadManagementSendInput {
   readonly mode: ThreadManagementSendMode;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
+  /** Set by a sender that hears of a refusal: whether to send although the chat is open elsewhere. */
+  readonly allowSessionInUse?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
   readonly createdBy: OrchestrationV2Actor;
@@ -494,6 +497,7 @@ export const ThreadManagementError = Schema.Union([
   ThreadManagementProjectThreadsListError,
   ThreadManagementDurableRunProjectionError,
   ThreadManagementProviderInstanceDisabledError,
+  ThreadManagementSessionInUseError,
   ThreadManagementWorktreeRestoreError,
 ]);
 export type ThreadManagementError = typeof ThreadManagementError.Type;
@@ -623,6 +627,16 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly instanceId: ProviderInstanceId;
   }) => Effect.Effect<void, ThreadManagementProviderInstanceDisabledError>;
+  /**
+   * Refuses a send while another process has the thread's Claude chat open. An allowed send, or a
+   * second one from a client that cannot ask, also clears later sends until that process ends.
+   */
+  readonly assertSessionNotInUse: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly freshContext?: boolean | undefined;
+    readonly allowSessionInUse?: boolean | undefined;
+  }) => Effect.Effect<void, ThreadManagementSessionInUseError>;
   readonly isProviderInstanceEnabledForProject: (input: {
     readonly projectId: ProjectId;
     readonly instanceId: ProviderInstanceId;
@@ -840,6 +854,35 @@ const make = Effect.gen(function* () {
       Effect.map((receipt) => Option.isSome(receipt) && receipt.value.status === "accepted"),
       Effect.orElseSucceed(() => false),
     );
+
+  const findSessionHolder = yield* ClaudeSessionHolders;
+  const clearedHolders = new Map<ThreadId, string>();
+  const assertSessionNotInUse: ThreadManagementServiceShape["assertSessionNotInUse"] = Effect.fn(
+    "ThreadManagementService.assertSessionNotInUse",
+  )(function* (input) {
+    if (findSessionHolder === undefined || input.freshContext) return;
+    const { threadId } = input;
+    const records = yield* orchestrator
+      .getThreadRecords(threadId, ["providerThreads"])
+      .pipe(Effect.option);
+    if (Option.isNone(records)) return;
+    const { thread, providerThreads } = records.value;
+    const native = providerThreads.find(
+      (candidate) => candidate.id === thread.activeProviderThreadId,
+    )?.nativeThreadRef;
+    if (native?.driver !== "claudeAgent" || native.nativeId === null) return;
+    const holder = yield* findSessionHolder(native.nativeId);
+    if (holder === undefined || clearedHolders.get(threadId) === holder.key) return;
+    if (yield* hasReceipt(input.commandId)) return;
+    if (input.allowSessionInUse !== false) clearedHolders.set(threadId, holder.key);
+    if (input.allowSessionInUse) return;
+    return yield* new ThreadManagementSessionInUseError({
+      threadId,
+      openIn: holder.openIn,
+      pid: holder.pid,
+      canAsk: input.allowSessionInUse === false,
+    });
+  });
 
   const ensureLegacyTranscript = Effect.fn(
     "orchestrationV2.threadManagement.ensureLegacyTranscript",
@@ -1102,6 +1145,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
       });
     }
+    if (input.allowSessionInUse !== undefined) yield* assertSessionNotInUse(input);
     const schemaProblem =
       input.outputSchema === undefined ? null : outputRequestProblem(input.outputSchema, input);
     if (schemaProblem !== null) {
@@ -2983,6 +3027,7 @@ const make = Effect.gen(function* () {
     steerQueuedRun,
     submitRunOutput,
     assertProviderInstanceEnabled,
+    assertSessionNotInUse,
     isProviderInstanceEnabledForProject,
     hasReceipt,
     hasAcceptedReceipt,

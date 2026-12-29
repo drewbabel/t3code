@@ -5,7 +5,10 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import type {
+  OrchestrationV2SessionPlace,
+  OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -31,6 +34,7 @@ import {
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
+import { sessionInUsePlace } from "./sessionInUse.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
@@ -112,6 +116,7 @@ export function createThreadEnvironmentAtoms<R, E>(
   commandHistoryAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentShellState["commandHistory"]>,
+  confirmSessionInUse?: (place: OrchestrationV2SessionPlace) => Promise<boolean>,
 ) {
   const scheduler = createAtomCommandScheduler();
   type Target<Input> = { readonly environmentId: EnvironmentId; readonly input: Input };
@@ -158,7 +163,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   }
 
-  const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
+  const sendTurn = Effect.fn("ThreadCommands.sendTurn")(function* (input: StartThreadTurnInput) {
     if (input.bootstrap || input.dispatchMode === "restart" || input.dispatchMode === "start")
       return yield* startThreadTurn(input);
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -209,6 +214,21 @@ export function createThreadEnvironmentAtoms<R, E>(
       Fiber.join(dispatch),
       Deferred.await(sent).pipe(Effect.andThen(accepted)),
     ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
+  });
+
+  const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
+    if (confirmSessionInUse === undefined) return yield* sendTurn(input);
+    return yield* sendTurn({ ...input, allowSessionInUse: false }).pipe(
+      Effect.catch((error) => {
+        const place = sessionInUsePlace(error);
+        if (place === null) return Effect.fail(error);
+        return Effect.promise(() => confirmSessionInUse(place)).pipe(
+          Effect.flatMap((confirmed) =>
+            confirmed ? sendTurn({ ...input, allowSessionInUse: true }) : Effect.fail(error),
+          ),
+        );
+      }),
+    );
   });
 
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (

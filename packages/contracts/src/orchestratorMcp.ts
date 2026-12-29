@@ -733,6 +733,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
         "Start a new provider session without the thread's earlier context, like /clear. Never steers.",
     }),
   ),
+  allowSessionInUse: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Send although the thread's Claude chat is open in another process. Only after a send was refused for that and the user agreed.",
+    }),
+  ),
   outputSchema: Schema.optional(
     Schema.Record(Schema.String, Schema.Json).annotate({
       description:

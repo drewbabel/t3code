@@ -114,6 +114,7 @@
   "370aa14a5261f671": "O worktree do PR tem alterações locais e não pôde ser atualizado para o head do PR. Resolva-as antes de tentar novamente.",
   "bbc3826324ee9807": "Uma mensagem da fila não pode ficar vazia.",
   "38e12614234123c2": "Ela pode já ter começado. Sua edição continua no editor de mensagens.",
+  "6613dec18998c6c2": "Enviar mesmo assim",
   "49413c094f376c9d": "Este ambiente não conseguiu informar o uso.",
   "048e5d07e2ae001e": "Sua escolha de transcrição mudou.",
   "a10ccb794f8ad2a5": "Instale um modelo de transcrição para este ambiente em Configurações → Voz e tente novamente.",
@@ -4143,6 +4144,10 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "a733e0f7d28857f7": "Enviar enquanto este chat está aberto em um terminal?",
+  "d6269187d82ae0cd": "Enviar enquanto este chat está aberto em outro T3 Code?",
+  "896d7b5bb64f7a97": "Enviar enquanto este chat está aberto em outro app?",
+  "fbaa9ffb75f8e766": "Se os dois o continuarem, o Claude esquece as mensagens de um deles. Feche-o lá primeiro.",
   "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
