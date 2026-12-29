@@ -636,6 +636,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
       ? [gt`Keep awake while agents work`]
       : []),
+    ...(settings.syncClaudeSessions !== DEFAULT_UNIFIED_SETTINGS.syncClaudeSessions
+      ? [gt`Sync Claude Code terminal chats`]
+      : []),
     ...(settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode
       ? [gt`New thread mode`]
       : []),
@@ -772,6 +775,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
+      syncClaudeSessions: DEFAULT_UNIFIED_SETTINGS.syncClaudeSessions,
       backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
       automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
       providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
@@ -2762,6 +2766,34 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ keepAwakeWhileAgentsWork: Boolean(checked) })
               }
               aria-label={gt`Keep awake while agents work`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["syncClaudeSessions"]}
+          {...setting("sync-claude-sessions")}
+          description={gt`While T3 Code is open, chats you type in the Claude Code terminal appear in their project and stay up to date. Uses no Claude usage.`}
+          resetAction={
+            settings.syncClaudeSessions !== DEFAULT_UNIFIED_SETTINGS.syncClaudeSessions ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Claude Code terminal chat sync to default`}
+                onClick={() =>
+                  updateSettings({
+                    syncClaudeSessions: DEFAULT_UNIFIED_SETTINGS.syncClaudeSessions,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["syncClaudeSessions"]}
+              checked={settings.syncClaudeSessions}
+              onCheckedChange={(checked) =>
+                updateSettings({ syncClaudeSessions: Boolean(checked) })
+              }
+              aria-label={gt`Sync Claude Code terminal chats`}
             />
           }
         />

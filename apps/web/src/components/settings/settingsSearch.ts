@@ -1088,6 +1088,13 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("caffeinate sleep prevent stay awake power laptop lid inhibit")],
   },
   {
+    id: "sync-claude-sessions",
+    title: msg("Sync Claude Code terminal chats"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    searchTerms: [msg("import cli sessions transcripts history automatic live")],
+  },
+  {
     id: "background-activity",
     title: msg("Background activity"),
     to: "/settings/maintenance",
@@ -1902,7 +1909,12 @@ const SETTINGS_SUBSECTIONS = {
   },
   background: {
     title: msg("Background activity"),
-    rows: ["background-activity", "keep-awake-while-agents-work", "git-fetch-interval"],
+    rows: [
+      "background-activity",
+      "keep-awake-while-agents-work",
+      "sync-claude-sessions",
+      "git-fetch-interval",
+    ],
   },
   "diagnostics-section": { title: msg("Diagnostics"), rows: ["agent-feedback", "diagnostics"] },
   browser: {
