@@ -7609,6 +7609,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
             )
               return;
+            if (
+              command.type === "thread.settle" &&
+              !isDelegatedAppThread(thread) &&
+              !session.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+              (yield* sessionHasBackgroundWork(session, []))
+            )
+              return;
             yield* emit(
               events,
               command,

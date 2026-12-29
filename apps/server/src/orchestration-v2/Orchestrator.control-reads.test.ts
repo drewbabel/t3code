@@ -121,6 +121,13 @@ const liveSessionAdapter: typeof adapter = {
         }) as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
     ),
 };
+const exclusiveCapabilities = {
+  ...CodexProviderCapabilities,
+  sessions: {
+    ...CodexProviderCapabilities.sessions,
+    supportsMultipleProviderThreadsPerSession: false,
+  },
+};
 const layerLiveSessionTest = makeTestLayer(undefined, liveSessionAdapter);
 
 it.effect.each(
@@ -1310,6 +1317,67 @@ it.effect("settles only the stopped run's background work, once", () =>
     ]);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect.each([
+  { working: true, detached: false },
+  { working: false, detached: true },
+])("settling a thread keeps its session while a shell runs ($working)", ({ working, detached }) => {
+  const layerWork = makeTestLayer(undefined, {
+    ...liveSessionAdapter,
+    openSession: (input) =>
+      liveSessionAdapter.openSession(input).pipe(
+        Effect.map((runtime) => ({
+          ...runtime,
+          providerSession: {
+            ...runtime.providerSession,
+            capabilities: exclusiveCapabilities,
+          },
+          hasPendingBackgroundWork: Effect.succeed(working),
+          backgroundTasksEndWithProcess: true as const,
+        })),
+      ),
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const threadId = ThreadId.make("thread:settle-shell");
+    const providerSessionId = ProviderSessionId.make("session:settle-shell");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-settle-shell"),
+      threadId,
+      projectId: ProjectId.make("project:settle-shell"),
+      title: "Shell",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* providerSessions.open({
+      threadId,
+      providerSessionId,
+      modelSelection,
+      runtimePolicy: {
+        cwd: process.cwd(),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
+    });
+    const commandId = CommandId.make("settle-shell");
+    yield* orchestrator.dispatch({ type: "thread.settle", commandId, threadId });
+    assert.equal((yield* projections.getThread(threadId)).settledOverride, "settled");
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request.type),
+      detached ? ["provider-session.detach"] : [],
+    );
+    assert.isTrue(yield* providerSessions.isLive(providerSessionId));
+  }).pipe(Effect.provide(layerWork));
+});
 
 it.effect("Stop ends a stuck native subagent that shares the parent's live session", () =>
   Effect.gen(function* () {
