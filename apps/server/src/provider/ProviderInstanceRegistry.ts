@@ -80,6 +80,7 @@ const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
   usageAccess: _usageAccess,
+  showChats: _showChats,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
 
