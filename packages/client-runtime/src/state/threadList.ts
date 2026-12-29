@@ -181,6 +181,7 @@ export type PartitionableThread = Pick<
   | "latestRun"
   | "latestUserAuthoredMessageAt"
   | "latestUserMessageAt"
+  | "lastVisitedAt"
   | "lineage"
   | "movedFrom"
   | "pendingGuestMessageCount"
@@ -199,7 +200,7 @@ export type PartitionableThread = Pick<
   | "updatedAt"
   | "activeOrderKey"
 > & {
-  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest" | "answeredAt">;
 };
 
 export interface PartitionThreadListInput<T extends PartitionableThread> {

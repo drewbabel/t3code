@@ -12,6 +12,7 @@ export type ThreadListStatus =
   | "preparing"
   | "working"
   | "waiting"
+  | "answered"
   | "failed"
   | "limited"
   | "ready";
@@ -34,7 +35,7 @@ export type ThreadListStatusInput = Pick<
 export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRun"> & {
   readonly lastVisitedAt?: string | null | undefined;
   readonly source?:
-    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt">
+    | Pick<EnvironmentThreadShell["source"], "latestRunQuiet" | "lastResultAt" | "answeredAt">
     | undefined;
 };
 
@@ -56,6 +57,18 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;
+}
+
+/** The agent answered the user's message, went on with other work, and the user has not looked yet. */
+export function hasUnseenAnswer(
+  thread: Pick<ThreadUnseenCompletionInput, "lastVisitedAt"> & {
+    readonly source?: Pick<EnvironmentThreadShell["source"], "answeredAt"> | undefined;
+  },
+): boolean {
+  const answeredAtMs = thread.source?.answeredAt?.epochMilliseconds;
+  if (answeredAtMs === undefined || !thread.lastVisitedAt) return false;
+  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+  return Number.isNaN(lastVisitedAtMs) || answeredAtMs > lastVisitedAtMs;
 }
 
 /** Input with no question to answer: the agent waits on work only the user can finish. */
@@ -113,9 +126,18 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   return "ready";
 }
 
-/** Row status: a failure the user has already opened settles to ready, like Done. */
+/**
+ * Row status: a failure the user has already opened settles to ready, like Done, and an answer
+ * they have not opened outranks the work that goes on after it.
+ */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
+  if (
+    (status === "preparing" || status === "working" || status === "waiting") &&
+    hasUnseenAnswer(thread)
+  ) {
+    return "answered";
+  }
   // To everything but the row, a run that ended on blocked tool calls is a finished one.
   if (status === "ready" && hasUnseenPermissionDenial(thread)) return "action";
   // A runtime failure without a failed run has nothing to date it, so it stays.

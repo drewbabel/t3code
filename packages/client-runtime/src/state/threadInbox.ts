@@ -6,7 +6,12 @@ import {
   type ActiveOrder,
   toSortableTimestamp,
 } from "./threadSort.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
+import { hasUnseenAnswer } from "./threadStatus.ts";
+
+type AnsweredThreadInput = Partial<Pick<EnvironmentThreadShell, "lastVisitedAt">> & {
+  readonly source?: Pick<EnvironmentThreadShell["source"], "answeredAt">;
+};
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -19,14 +24,20 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
->;
+> &
+  AnsweredThreadInput;
+
+/** Work goes on after an answer the user has not opened, so the thread stays in Active. */
+function isAnsweredWhileWorking(thread: WorkingThreadInput): boolean {
+  return hasUnseenAnswer(thread) && isThreadRunWorking(thread);
+}
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0 || hasUnseenAnswer(thread)) return false;
   return isThreadRunWorking(thread);
 }
 
-/** Like `isThreadWorking`, but a pending guest request does not pause the run itself. */
+/** Like `isThreadWorking`, but a guest request or unseen answer does not pause the run itself. */
 export function isThreadRunWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
@@ -65,11 +76,12 @@ export function asLaunchingThread<T extends EnvironmentThreadShell>(thread: T): 
 
 type InboxThreadInput = Pick<
   EnvironmentThreadShell,
-  "id" | "environmentId" | "createdAt" | "unsettledAt" | "latestRun"
+  "id" | "environmentId" | "createdAt" | "unsettledAt"
 > &
   Partial<
     Pick<EnvironmentThreadShell, "activeOrderKey" | "activeOrderAt" | "archivedAt" | "group">
-  >;
+  > &
+  WorkingThreadInput;
 
 const ORDER_CLOCK_SKEW_MS = 60_000;
 
@@ -88,8 +100,13 @@ function computeInboxThreadSortKey(thread: InboxThreadInput, observedReturnAt?: 
   const returnedAt = Math.max(
     toSortableTimestamp(thread.createdAt) ?? 0,
     toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
-    toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
-    toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
+    // Runs that follow an unseen answer do not move it until the thread stops working.
+    ...(isAnsweredWhileWorking(thread)
+      ? [thread.source?.answeredAt?.epochMilliseconds ?? 0]
+      : [
+          toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
+          toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
+        ]),
   );
   // The tracker drops an observed return when it sees a later move, so one still here is newer
   // than the move. Comparing it to the stamp would mix two clocks.
@@ -181,6 +198,7 @@ function sortNewestFirst<T extends Pick<EnvironmentThreadShell, "id" | "environm
 
 type TrackedInboxThread = WorkingThreadInput &
   InboxThreadInput &
+  Pick<ThreadSnoozeShell, "source"> &
   Partial<
     Pick<
       EnvironmentThreadShell,
@@ -218,6 +236,7 @@ const STALE_EXIT_MS = 60_000;
  */
 interface InboxTrackState {
   working: boolean;
+  answered: boolean;
   pending: { deadline: number; completedAt: number | null } | null;
   hasPlacement: boolean;
   archivedAt: string | null;
@@ -331,6 +350,7 @@ export function createInboxReturnTracker() {
           else seenExisting += 1;
         }
         const actual = isThreadWorking(thread);
+        const answered = isAnsweredWhileWorking(thread);
         const hasPlacement = actual || previous?.working === true;
         const archivedAt = hasPlacement ? (thread.archivedAt ?? null) : null;
         const deletedAt = hasPlacement ? (thread.deletedAt ?? null) : null;
@@ -390,7 +410,11 @@ export function createInboxReturnTracker() {
           }
         }
         const working = actual || (pending !== null && pending.deadline > at);
-        if (previous?.working && !working) {
+        // An answered thread is already in Active, so the end of its work returns it with no grace.
+        const answeredThreadStopped =
+          previous?.answered === true && !previous.working && !answered && !actual;
+        if (answeredThreadStopped && endedAt !== previous.endedAt) completedAt = endedAt;
+        if ((previous?.working && !working) || answeredThreadStopped) {
           const returnTime = completedAt ?? at;
           if (returns.get(key) !== returnTime) {
             returns.set(key, returnTime);
@@ -410,6 +434,7 @@ export function createInboxReturnTracker() {
           workingChanged = true;
           states.set(key, {
             working,
+            answered,
             pending: nextPending,
             hasPlacement,
             archivedAt,
@@ -428,6 +453,7 @@ export function createInboxReturnTracker() {
         } else {
           if (previous.working !== working) workingChanged = true;
           previous.working = working;
+          previous.answered = answered;
           previous.pending = nextPending;
           previous.hasPlacement = hasPlacement;
           previous.archivedAt = archivedAt;

@@ -897,7 +897,11 @@ type ThreadStatusInput = Pick<
   source?:
     | Pick<
         SidebarThreadSummary["source"],
-        "pendingRuntimeRequest" | "latestRunQuiet" | "lastResultAt" | "latestRunPermissionDenied"
+        | "pendingRuntimeRequest"
+        | "latestRunQuiet"
+        | "lastResultAt"
+        | "latestRunPermissionDenied"
+        | "answeredAt"
       >
     | undefined;
 };
@@ -1332,6 +1336,15 @@ export function resolveThreadStatusPill(input: {
       label: msg({ context: "thread status: usage limited" })`Limited`,
       colorClass: "text-warning-foreground",
       dotClass: "bg-warning",
+      pulse: false,
+    };
+  }
+
+  if (status === "answered") {
+    return {
+      label: msg("Answered"),
+      colorClass: "text-emerald-600 dark:text-emerald-300/90",
+      dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
       pulse: false,
     };
   }

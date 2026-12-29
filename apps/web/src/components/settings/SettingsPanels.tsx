@@ -899,7 +899,12 @@ export function GeneralSettingsPanel() {
         <NotificationSettings />
         <SettingsRow
           {...setting("notifications-only-when-needed")}
-          description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
+          description={
+            <T>
+              Approvals, questions, failures, and answers while agents keep working. Finished turns
+              stay quiet.
+            </T>
+          }
           control={
             <Switch
               checked={settings.notificationsOnlyWhenNeeded}

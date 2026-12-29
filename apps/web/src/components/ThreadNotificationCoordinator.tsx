@@ -39,6 +39,7 @@ import {
 } from "../threadNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
+  hasUnseenAnswer,
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -94,6 +95,9 @@ const NOTHING_ANNOUNCED: ThreadNotificationObservation = {
   requestId: null,
   settled: false,
   completedAt: null,
+  heldCompletedAt: null,
+  answeredAt: null,
+  answerSeen: false,
   backgroundWake: false,
 };
 
@@ -295,20 +299,25 @@ export function startThreadNotifications(
       !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion
         ? "off"
         : notificationMode;
+    const finished = kind !== "input";
     const title =
-      kind === "completion"
-        ? m(msg("Thread completed"))
-        : status === "approval"
-          ? m(msg("Approval needed"))
-          : status === "limited"
-            ? m(msg("Usage limit reached"))
-            : status === "failed"
-              ? m(msg("Thread failed"))
-              : status === "request"
-                ? m(msg("Guest request"))
-                : m(msg("Input needed"));
+      kind === "answer"
+        ? (state.raw.runningSubagentCount ?? 0) > 0
+          ? m(msg("Answered, agents still working"))
+          : m(msg("Answered, still working"))
+        : kind === "completion"
+          ? m(msg("Thread completed"))
+          : status === "approval"
+            ? m(msg("Approval needed"))
+            : status === "limited"
+              ? m(msg("Usage limit reached"))
+              : status === "failed"
+                ? m(msg("Thread failed"))
+                : status === "request"
+                  ? m(msg("Guest request"))
+                  : m(msg("Input needed"));
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
+      void playNotificationSound(finished ? "completion" : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
@@ -330,23 +339,22 @@ export function startThreadNotifications(
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
-        type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+        type: finished ? "success" : status === "failed" ? "error" : "warning",
         title,
         description: thread.title,
         data: {
           hideCopyButton: true,
-          leadingIcon:
-            kind === "completion" ? (
-              <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
-            ) : status === "approval" ? (
-              <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
-            ) : status === "limited" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
-            ) : status === "failed" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
-            ) : (
-              <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
-            ),
+          leadingIcon: finished ? (
+            <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
+          ) : status === "approval" ? (
+            <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
+          ) : status === "limited" ? (
+            <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
+          ) : status === "failed" ? (
+            <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
+          ) : (
+            <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
+          ),
         },
         actionProps: {
           children: m(msg("Open thread")),
@@ -376,7 +384,7 @@ export function startThreadNotifications(
         tag: windows || macDesktop ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && windows,
+        requireInteraction: finished && windows,
       });
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
@@ -467,6 +475,7 @@ export function startThreadNotifications(
         completed && (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
+      const working = status === "preparing" || status === "working" || status === "waiting";
       const state = {
         raw: rawThread,
         subagentRequest,
@@ -476,6 +485,9 @@ export function startThreadNotifications(
         requestId,
         settled,
         completedAt: settled ? completedAt : null,
+        heldCompletedAt: status === "waiting" ? completedAt : null,
+        answeredAt: working ? (rawThread.answeredAt?.epochMilliseconds ?? null) : null,
+        answerSeen: !hasUnseenAnswer(thread),
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };
       next.set(thread.id, state);
@@ -514,7 +526,8 @@ export function startThreadNotifications(
         const state = entry.previous.get(threadId);
         if (!state) return;
         // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
-        const kind = hasUnseenPermissionDenial(state.thread) ? "input" : gateKind;
+        const kind =
+          gateKind === "completion" && hasUnseenPermissionDenial(state.thread) ? "input" : gateKind;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);

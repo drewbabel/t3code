@@ -758,58 +758,66 @@ export function resolveThreadStatusPresentation(
           icon: "waiting" as const,
           className: "text-muted-foreground",
         }
-      : input.status === "approval"
+      : input.status === "answered"
         ? {
-            label: gt({ context: "thread status: needs approval" })`Approval`,
-            icon: "approval" as const,
-            className: "text-warning-foreground",
+            label: gt({
+              context: "thread status: the agent replied and its background work goes on",
+            })`Answered`,
+            icon: "done" as const,
+            className: "text-success-foreground",
           }
-        : input.status === "input"
+        : input.status === "approval"
           ? {
-              label: gt({ context: "thread status: needs user input" })`Input`,
-              icon: "input" as const,
-              className: "text-indigo-600 dark:text-indigo-300",
+              label: gt({ context: "thread status: needs approval" })`Approval`,
+              icon: "approval" as const,
+              className: "text-warning-foreground",
             }
-          : input.status === "action"
+          : input.status === "input"
             ? {
-                label: gt({
-                  context:
-                    "thread status: the agent waits until the user does something outside the thread",
-                })`Needs you`,
-                icon: "action" as const,
+                label: gt({ context: "thread status: needs user input" })`Input`,
+                icon: "input" as const,
                 className: "text-indigo-600 dark:text-indigo-300",
               }
-            : input.status === "request"
+            : input.status === "action"
               ? {
-                  label: gt({ context: "thread status: guest request" })`Request`,
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
+                  label: gt({
+                    context:
+                      "thread status: the agent waits until the user does something outside the thread",
+                  })`Needs you`,
+                  icon: "action" as const,
+                  className: "text-indigo-600 dark:text-indigo-300",
                 }
-              : input.status === "limited"
+              : input.status === "request"
                 ? {
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    label: gt({ context: "thread status: guest request" })`Request`,
+                    icon: "request" as const,
+                    className: "text-guest-foreground",
                   }
-                : input.status === "failed"
+                : input.status === "limited"
                   ? {
-                      label: gt({ context: "thread status" })`Failed`,
+                      label: gt({ context: "thread status: usage limited" })`Limited`,
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-warning-foreground",
                     }
-                  : input.woke
+                  : input.status === "failed"
                     ? {
-                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                        icon: "woke" as const,
-                        className: "text-info-foreground",
+                        label: gt({ context: "thread status" })`Failed`,
+                        icon: "failed" as const,
+                        className: "text-error-foreground",
                       }
-                    : input.unread
+                    : input.woke
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: "text-success-foreground",
+                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                          icon: "woke" as const,
+                          className: "text-info-foreground",
                         }
-                      : null;
+                      : input.unread
+                        ? {
+                            label: gt({ context: "thread status" })`Done`,
+                            icon: "done" as const,
+                            className: "text-success-foreground",
+                          }
+                        : null;
 }
 
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
@@ -819,8 +827,8 @@ export function resolveSidebarThreadStatus(
   wokeAt: string | null,
   gt: ReturnType<typeof useGT>,
 ) {
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const isUnread = status === "answered" || hasUnseenCompletion({ ...thread, lastVisitedAt });
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const isWoke =

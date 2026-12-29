@@ -514,6 +514,11 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
     icon: "circle.dashed.inset.filled",
     color: (theme) => theme.muted,
   },
+  answered: {
+    label: msg({ context: "thread status, replied while its agents still work" })`Answered`,
+    icon: "checkmark.circle.fill",
+    color: (theme) => theme.done,
+  },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
     icon: "exclamationmark.circle.fill",

@@ -1907,6 +1907,8 @@ type ShellThreadRow = {
   readonly latest_run_background_wake: number;
   readonly latest_run_quiet_tools_json: string | null;
   readonly latest_run_permission_denied: number;
+  readonly answer_run_id: string | null;
+  readonly answer_completed_at: string | null;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly handoff_blocked: number;
@@ -2632,10 +2634,10 @@ export function threadShellFromProjection(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
-  const latestUserAuthoredMessageAt =
-    userMessages.find(
-      (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
-    )?.updatedAt ?? null;
+  const userAuthoredMessages = userMessages.filter(
+    (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+  );
+  const latestUserAuthoredMessageAt = userAuthoredMessages[0]?.updatedAt ?? null;
   const latestCompletedRunRequestedAt =
     runs
       .filter((run) => run.status === "completed")
@@ -2748,6 +2750,11 @@ export function threadShellFromProjection(
     latestRunQuiet: latestRun != null && isQuietRunForShell(latestRun, projection),
     latestRunPermissionDenied:
       latestRun?.status === "completed" && latestRun.permissionDenied === true,
+    answeredAt: answeredAtForShell({
+      answer: answerRunForShell(userAuthoredMessages, projection),
+      latestRunId: latestRun?.id ?? null,
+      pendingBackgroundTasks,
+    }),
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     // Every run, silent and held ones too, as ThreadHandoff.start checks them.
@@ -2881,6 +2888,61 @@ function isBackgroundWakeRunForShell(
   );
 }
 
+/** How many of the user's newest messages can hold the answer, so a long thread costs no more. */
+const ANSWER_MESSAGE_WINDOW = 32;
+
+/**
+ * The newest completed run that took a message typed in a client, steered ones included. A typed
+ * message that still waits or runs replaces it; one that was cancelled, stopped or failed does not.
+ */
+function answerRunForShell(
+  userAuthoredMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+): { readonly id: RunId; readonly completedAt: DateTime.Utc } | null {
+  const typedRunIds = new Set(
+    userAuthoredMessages
+      .slice(0, ANSWER_MESSAGE_WINDOW)
+      // A message synced from a provider's own sessions comes from the server and was read there.
+      .filter((message) => message.creationSource === "web" || message.creationSource === "mobile")
+      .map((message) => message.runId),
+  );
+  const run = projection.runs
+    .filter(
+      (candidate) =>
+        typedRunIds.has(candidate.id) &&
+        (isActivityRunForShell(candidate) ||
+          (candidate.status === "queued" && candidate.queueHeld !== true) ||
+          (candidate.status === "completed" &&
+            candidate.permissionDenied !== true &&
+            !projection.turnItems.some(
+              (item) =>
+                item.runId === candidate.id &&
+                item.type === "run_interrupt_request" &&
+                item.status !== "cancelled",
+            ))),
+    )
+    .reduce<OrchestrationV2Run | null>(
+      (newest, candidate) =>
+        newest === null || runRanAfter(candidate, newest) ? candidate : newest,
+      null,
+    );
+  return run?.status === "completed" && run.completedAt !== null
+    ? { id: run.id, completedAt: run.completedAt }
+    : null;
+}
+
+/** With no later run and nothing in the background, the latest run's completion is the answer. */
+function answeredAtForShell(input: {
+  readonly answer: { readonly id: RunId; readonly completedAt: DateTime.Utc } | null;
+  readonly latestRunId: RunId | null;
+  readonly pendingBackgroundTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
+}): DateTime.Utc | null {
+  if (input.answer === null) return null;
+  return input.answer.id === input.latestRunId && input.pendingBackgroundTasks.length === 0
+    ? null
+    : input.answer.completedAt;
+}
+
 /**
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
  * sent message or rendered page.
@@ -2958,6 +3020,7 @@ type ShellThreadState = {
   readonly latestRunBackgroundWake: boolean;
   readonly latestRunQuiet: boolean;
   readonly latestRunPermissionDenied: boolean;
+  readonly answeredAt: DateTime.Utc | null;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly handoffBlocked: boolean;
@@ -3056,6 +3119,7 @@ function shellFromState(input: {
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     latestRunQuiet: input.state.latestRunQuiet,
     latestRunPermissionDenied: input.state.latestRunPermissionDenied,
+    answeredAt: input.state.answeredAt,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     ...(input.state.handoffBlocked ? { handoffBlocked: true as const } : {}),
@@ -13430,8 +13494,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
-    const latestUserMessage = (authored: boolean) => sql`(
-      SELECT message.updated_at
+    const latestUserMessage = (
+      authored: boolean,
+      columns = sql`message.updated_at`,
+      limit = 1,
+    ) => sql`(
+      SELECT ${columns}
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
@@ -13444,10 +13512,44 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         AND NOT ${isIdleCompactionMessage("message")}
       ORDER BY message.updated_at DESC, message.message_id DESC
-      LIMIT 1
+      LIMIT ${sql.literal(String(limit))}
     )`;
     const latestUserMessageAt = latestUserMessage(false);
     const latestUserAuthoredMessageAt = latestUserMessage(true);
+    // Mirrors answerRunForShell with the join on a completed run below. Imported threads without
+    // a run skip their messages.
+    const answerShellRunId = sql`CASE WHEN presented.run_id IS NOT NULL THEN (
+      SELECT candidate.run_id
+      FROM ${latestUserMessage(
+        true,
+        sql`message.run_id, json_extract(message.payload_json, '$.creationSource') AS source`,
+        ANSWER_MESSAGE_WINDOW,
+      )} typed
+      CROSS JOIN orchestration_v2_projection_runs candidate ON candidate.run_id = typed.run_id
+      WHERE typed.source IN ('web', 'mobile')
+        AND (
+          candidate.status IN ('preparing', 'starting', 'running', 'waiting')
+          OR (
+            candidate.status = 'queued'
+            AND json_extract(candidate.payload_json, '$.queueHeld') IS NOT 1
+          )
+          OR (
+            candidate.status = 'completed'
+            AND NOT ${permissionDeniedShellRun("candidate")}
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
+                INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
+              WHERE stop_request.thread_id = t.thread_id
+                AND stop_request.run_id = candidate.run_id
+                AND stop_request.type = 'run_interrupt_request'
+                AND stop_request.status <> 'cancelled'
+            )
+          )
+        )
+      ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
+        candidate.ordinal DESC, candidate.run_id DESC
+      LIMIT 1
+    ) END`;
     const linkReplyAt = sql`CASE WHEN EXISTS (
       SELECT 1 FROM orchestration_v2_projection_turn_items link
         INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -13494,6 +13596,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               ${quietShellRunTools("presented")} AS latest_run_quiet_tools_json,
               ${permissionDeniedShellRun("presented")} AS latest_run_permission_denied,
+              answer.run_id AS answer_run_id,
+              answer.completed_at AS answer_completed_at,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               -- Mirrors ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES over every run, held ones too.
@@ -13632,6 +13736,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ON presented.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked ON blocked.run_id = ${lastExecutedShellRunId}
               AND blocked.status = 'failed'
+            LEFT JOIN orchestration_v2_projection_runs answer
+              ON answer.run_id = ${awarenessOnly ? sql`NULL` : answerShellRunId}
+              AND answer.status = 'completed'
             WHERE t.deleted_at IS NULL${
               listedOnly
                 ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
@@ -14414,6 +14521,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunBackgroundWake,
           latestRunQuiet,
           latestRunPermissionDenied,
+          answeredAt: answeredAtForShell({
+            answer:
+              row.answer_run_id === null || row.answer_completed_at === null
+                ? null
+                : {
+                    id: RunId.make(row.answer_run_id),
+                    completedAt: DateTime.makeUnsafe(row.answer_completed_at),
+                  },
+            latestRunId,
+            pendingBackgroundTasks,
+          }),
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
             activeRun:
