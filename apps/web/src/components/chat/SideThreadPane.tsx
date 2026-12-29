@@ -63,6 +63,7 @@ import {
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
 } from "./threadSubagentsPanel.logic";
+import { ShortcutHint } from "../ShortcutHint";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SubagentPaneHeader(props: {
@@ -117,9 +118,25 @@ export function SubagentPaneHeader(props: {
         />
       ) : null}
       {props.onClose ? (
-        <Button variant="ghost-muted" size="icon-xs" aria-label={gt`Close`} onClick={props.onClose}>
-          <XIcon />
-        </Button>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost-muted"
+              size="icon-xs"
+              aria-label={gt`Close`}
+              onClick={props.onClose}
+            >
+              <XIcon />
+            </Button>
+          }
+          label={
+            <>
+              {gt`Close`}
+              <ShortcutHint command="rightPanel.close" context={{ rightPanelOpen: true }} />
+            </>
+          }
+          side="bottom"
+        />
       ) : null}
     </div>
   );
@@ -405,14 +422,25 @@ export default function SideThreadPane(props: {
           >
             <Trash2Icon />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={gt`Close side chat`}
-            onClick={props.onClose}
-          >
-            <XIcon />
-          </Button>
+          <SharedTooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={gt`Close side chat`}
+                onClick={props.onClose}
+              >
+                <XIcon />
+              </Button>
+            }
+            label={
+              <>
+                {gt`Close side chat`}
+                <ShortcutHint command="rightPanel.close" context={{ rightPanelOpen: true }} />
+              </>
+            }
+            side="bottom"
+          />
         </div>
       ) : (
         <SubagentPaneHeader

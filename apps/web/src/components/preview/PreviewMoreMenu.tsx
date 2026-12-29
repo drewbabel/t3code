@@ -19,6 +19,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import { ShortcutHint } from "~/components/ShortcutHint";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 const COLOR_SCHEME_OPTIONS: ReadonlyArray<{
@@ -151,39 +152,69 @@ export function PreviewMoreMenu({
             <T>Zoom</T>
           </span>
           <span className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="icon-xs"
-              type="button"
-              onClick={actions.zoomOut}
-              aria-label={gt`Zoom out`}
-              disabled={disabled}
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  type="button"
+                  onClick={actions.zoomOut}
+                  aria-label={gt`Zoom out`}
+                  disabled={disabled}
+                />
+              }
+              label={
+                <>
+                  {gt`Zoom out`}
+                  <ShortcutHint command="preview.zoomOut" context={{ previewFocus: true }} />
+                </>
+              }
             >
               <Minus />
-            </Button>
+            </SharedTooltipTrigger>
             <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
               {zoomLabel}
             </span>
-            <Button
-              variant="outline"
-              size="icon-xs"
-              type="button"
-              onClick={actions.zoomIn}
-              aria-label={gt`Zoom in`}
-              disabled={disabled}
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="outline"
+                  size="icon-xs"
+                  type="button"
+                  onClick={actions.zoomIn}
+                  aria-label={gt`Zoom in`}
+                  disabled={disabled}
+                />
+              }
+              label={
+                <>
+                  {gt`Zoom in`}
+                  <ShortcutHint command="preview.zoomIn" context={{ previewFocus: true }} />
+                </>
+              }
             >
               <PlusIcon />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              type="button"
-              onClick={actions.resetZoom}
-              aria-label={gt`Reset zoom`}
-              disabled={disabled}
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  type="button"
+                  onClick={actions.resetZoom}
+                  aria-label={gt`Reset zoom`}
+                  disabled={disabled}
+                />
+              }
+              label={
+                <>
+                  {gt`Reset zoom`}
+                  <ShortcutHint command="preview.resetZoom" context={{ previewFocus: true }} />
+                </>
+              }
             >
               <RotateCcw />
-            </Button>
+            </SharedTooltipTrigger>
           </span>
         </MenuItem>
         <MenuSeparator />

@@ -121,6 +121,7 @@ import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
+import { ShortcutHint } from "~/components/ShortcutHint";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export interface RightPanelTabsHandle {
@@ -1136,9 +1137,21 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
+  const closeLabel = gt`Close ${{ title }}`;
   const content = (
     <>
-      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
+      <PanelTabCloseButton
+        label={closeLabel}
+        onClick={() => onClose(surface)}
+        tooltip={
+          <>
+            {closeLabel}
+            {props.active ? (
+              <ShortcutHint command="rightPanel.close" context={{ rightPanelOpen: true }} />
+            ) : null}
+          </>
+        }
+      >
         <SurfaceIcon
           surface={surface}
           previewUrl={props.previewUrl}

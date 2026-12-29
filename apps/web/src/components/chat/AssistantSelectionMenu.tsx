@@ -1,6 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { MessagesSquareIcon, QuoteIcon, Volume2Icon } from "lucide-react";
+import { shortcutLabelForCommand } from "../../keybindings";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { use, type ComponentPropsWithRef, type MouseEventHandler, type Ref } from "react";
 import { HiddenThreadContext } from "./backgroundThread";
 
@@ -25,6 +29,10 @@ export function AssistantSelectionMenu({
 }) {
   const hiddenThread = use(HiddenThreadContext);
   const gt = useGT();
+  const citeShortcutLabel = shortcutLabelForCommand(
+    useAtomValue(primaryServerKeybindingsAtom),
+    "chat.citeSelection",
+  );
   return (
     <div
       ref={ref}
@@ -45,21 +53,36 @@ export function AssistantSelectionMenu({
       }}
     >
       {onCite ? (
-        <Button
-          ref={citeButtonRef}
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={tooLong}
-          data-assistant-cite-action={hiddenThread ? undefined : tooLong ? "disabled" : "enabled"}
-          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
-          onClick={onCite}
+        <SharedTooltipTrigger
+          disabled={tooLong || !citeShortcutLabel}
+          render={
+            <Button
+              ref={citeButtonRef}
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={tooLong}
+              data-assistant-cite-action={
+                hiddenThread ? undefined : tooLong ? "disabled" : "enabled"
+              }
+              aria-label={
+                tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
+              }
+              onClick={onCite}
+            />
+          }
+          label={
+            <>
+              {gt`Cite selection in composer`}
+              {citeShortcutLabel ? ` (${citeShortcutLabel})` : null}
+            </>
+          }
         >
           <QuoteIcon aria-hidden="true" />
           {tooLong
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
-        </Button>
+        </SharedTooltipTrigger>
       ) : null}
       {onAskInSideChat ? (
         <Button

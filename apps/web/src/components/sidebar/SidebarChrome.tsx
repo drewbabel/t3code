@@ -5,10 +5,11 @@ import {
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -23,6 +24,7 @@ import {
 import { hasMcpFailuresAtom } from "../../state/presentation";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useWrappedUnopened } from "../../state/wrappedNotice";
+import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
@@ -52,6 +54,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { ShortcutHint } from "../ShortcutHint";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
@@ -80,10 +83,21 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
-        <SidebarTrigger
-          variant={backdropVariant ? "media-navigation" : "ghost"}
-          className="relative top-auto translate-y-0"
-          aria-label={gt`Toggle main sidebar`}
+        <SharedTooltipTrigger
+          render={
+            <SidebarTrigger
+              variant={backdropVariant ? "media-navigation" : "ghost"}
+              className="relative top-auto translate-y-0"
+              aria-label={gt`Toggle main sidebar`}
+            />
+          }
+          label={
+            <>
+              {gt`Toggle main sidebar`}
+              <ShortcutHint command="sidebar.toggle" />
+            </>
+          }
+          side="bottom"
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
@@ -146,10 +160,14 @@ function HistoryNavigationButton({
   const enabled = useCanNavigateHistory(direction);
   const gt = useGT();
   const label = direction === "back" ? gt`Go back` : gt`Go forward`;
-  const shortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    direction === "back" ? "navigation.back" : "navigation.forward",
-  );
+  const draftThreadRoute = useParams({
+    strict: false,
+    select: (params) => resolveThreadRouteTarget(params)?.kind === "draft",
+  });
+  const command = direction === "back" ? "navigation.back" : "navigation.forward";
+  const shortcutLabel =
+    shortcutLabelForCommand(keybindings, command) ??
+    shortcutLabelForCommand(keybindings, command, { context: { draftThreadRoute } });
   const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
   return (
     <SharedTooltipTrigger
@@ -222,10 +240,12 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  command,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  command?: KeybindingCommand;
   onClick: () => void;
 }) {
   return (
@@ -237,7 +257,12 @@ function SidebarUtilityItem({
             {icon}
           </SidebarMenuButton>
         }
-        label={label}
+        label={
+          <>
+            {label}
+            {command ? <ShortcutHint command={command} /> : null}
+          </>
+        }
       />
     </SidebarMenuItem>
   );
@@ -341,6 +366,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}
               label={gt`Usage`}
+              command="usage.open"
               onClick={handleUsageClick}
             />
           ) : null}

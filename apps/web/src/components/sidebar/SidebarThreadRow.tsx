@@ -152,6 +152,7 @@ import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { ShortcutHint } from "../ShortcutHint";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   SidebarThreadHostPressureIcon,
@@ -1529,6 +1530,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         label={
           <>
             <T>Unpin thread</T>
+            <ShortcutHint command="thread.pin" />
           </>
         }
       >
@@ -2122,6 +2124,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     label={
                       <>
                         <T>Un-settle thread</T>
+                        <ShortcutHint command="thread.settle" />
                       </>
                     }
                   >
@@ -2162,6 +2165,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         label={
                           <>
                             <T>Settle thread</T>
+                            <ShortcutHint command="thread.settle" />
                           </>
                         }
                       >
@@ -2335,6 +2339,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         label={
                           <>
                             <T>Settle thread</T>
+                            <ShortcutHint command="thread.settle" />
                           </>
                         }
                       >

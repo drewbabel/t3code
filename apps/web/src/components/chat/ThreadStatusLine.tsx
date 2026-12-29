@@ -5,13 +5,16 @@ import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { ShortcutHint } from "../ShortcutHint";
 import { InlineButton } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function ThreadStatusLine(props: {
   readonly icon: ReactNode;
   readonly label: string;
   readonly actionLabel: string;
   readonly actionDisabled?: boolean;
+  readonly actionTooltip?: ReactNode;
   readonly onAction: () => void;
   // Set for clock-dependent labels to trigger updates.
   readonly clockMinute?: string;
@@ -24,9 +27,13 @@ export function ThreadStatusLine(props: {
       {props.icon}
       <span className="min-w-0 truncate">{props.label}</span>
       <span aria-hidden="true">·</span>
-      <InlineButton disabled={props.actionDisabled} onClick={props.onAction}>
+      <SharedTooltipTrigger
+        disabled={!props.actionTooltip || props.actionDisabled}
+        render={<InlineButton disabled={props.actionDisabled} onClick={props.onAction} />}
+        label={props.actionTooltip}
+      >
         {props.actionLabel}
-      </InlineButton>
+      </SharedTooltipTrigger>
     </div>
   );
 }
@@ -76,6 +83,12 @@ export function SettledThreadStatusLine(props: {
       }
       clockMinute={nowMinute}
       actionLabel={props.isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
+      actionTooltip={
+        <>
+          {gt`Un-settle thread`}
+          <ShortcutHint command="thread.settle" />
+        </>
+      }
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />
