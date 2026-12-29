@@ -164,6 +164,21 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("adds an account with its chats already hidden", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await choose("Claude");
+    await click("Next");
+    await userEvent.click(
+      document.querySelector('[role="switch"][aria-label="Show chats in sidebar"]')!,
+    );
+    await click("Add provider");
+    expect(settingsHooks.mutate.mock.lastCall?.[0].instance).toMatchObject({
+      driver: "claudeAgent",
+      showChats: false,
+    });
+  });
+
   // regression: #2813 the wizard advanced past an invalid instance id
   it("opens Advanced on an invalid ID, then keeps a failed save open with its reason", async () => {
     setup();

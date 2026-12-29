@@ -278,6 +278,25 @@ describe("EnvironmentProviderSettings routing", () => {
     );
   });
 
+  it("saves only the hiding of an account's chats, since showing them is the default", async () => {
+    await setup();
+    const driver = ProviderDriverKind.make("codex");
+    const saved = { driver, enabled: true, displayName: "Work" };
+    const toggle = () => page.getByRole("switch", { name: "Show Work chats in sidebar" });
+    for (const [stored, next] of [
+      [saved, { ...saved, showChats: false }],
+      [{ ...saved, showChats: false }, saved],
+    ]) {
+      state.settings = { ...DEFAULT_UNIFIED_SETTINGS, providerInstances: { [customId]: stored! } };
+      await using _screen = await render(panel({ openInstanceId: customId }));
+      await userEvent.click(toggle());
+      expect(state.mutateProviderInstance).toHaveBeenLastCalledWith(
+        { operation: "upsert", instanceId: customId, instance: next },
+        {},
+      );
+    }
+  });
+
   it("routes explicit ACP browser authentication consent to the selected environment", async () => {
     await setup();
     const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
