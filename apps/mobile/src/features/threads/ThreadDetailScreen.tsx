@@ -2114,6 +2114,7 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      serverConfig={props.serverConfig}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

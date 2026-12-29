@@ -7,12 +7,14 @@ import {
   threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
+import { otherAccountWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
 import * as Clipboard from "expo-clipboard";
 import { useMessages, T, useGT } from "gt-react-native";
 
@@ -29,9 +31,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  serverConfig,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  serverConfig: ServerConfig | null;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -74,6 +78,14 @@ export function UsageLimitRecoveryCard({
     !runId
   )
     return null;
+  const room = otherAccountWeeklyRoom(
+    m,
+    thread.modelSelection.instanceId,
+    thread.modelSelection.model,
+    serverConfig?.providers ?? [],
+    serverConfig?.settings.providerInstances ?? {},
+    nowMs,
+  );
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
@@ -198,6 +210,9 @@ export function UsageLimitRecoveryCard({
         </Text>
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
           <Text className="text-sm text-foreground-muted">{resetText}</Text>
+        ) : null}
+        {room && !chatGptLimit && !resetPassed ? (
+          <Text className="text-sm text-foreground-muted">{room}</Text>
         ) : null}
         {chatGptLimit || canSchedule ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.

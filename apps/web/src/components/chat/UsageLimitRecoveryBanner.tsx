@@ -35,6 +35,7 @@ type RecoveryProps = {
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
   timestampFormat: TimestampFormat;
+  otherAccountRoom: string | null;
   resetPassed?: boolean;
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
@@ -123,7 +124,10 @@ function usageLimitRecoveryBannerItem(
       group: "environment",
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
-      description: resetDescription,
+      description:
+        props.otherAccountRoom && !resetPassed
+          ? `${resetDescription} · ${props.otherAccountRoom}`
+          : resetDescription,
       actions: recoveryActions,
     };
   }
