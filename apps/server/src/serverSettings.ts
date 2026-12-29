@@ -64,7 +64,6 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import { shareModelPreferences } from "./provider/sharedModelPreferences.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
@@ -1195,11 +1194,6 @@ const make = Effect.gen(function* () {
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
     );
-  const withSharedModelPreferences = (previous: ServerSettings, next: ServerSettings) =>
-    shareModelPreferences(previous, next).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, pathService),
-    );
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -1465,11 +1459,7 @@ const make = Effect.gen(function* () {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return {
-      settings: yield* withSharedModelPreferences(migrated, migrated),
-      parseFailure,
-      skippedProviderInstances,
-    };
+    return { settings: migrated, parseFailure, skippedProviderInstances };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1798,10 +1788,7 @@ const make = Effect.gen(function* () {
           current,
           withEchoedObservabilityUrls(
             current,
-            withEchoedSecretReferences(
-              current,
-              yield* withSharedModelPreferences(current, yield* update(current)),
-            ),
+            withEchoedSecretReferences(current, yield* update(current)),
           ),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
