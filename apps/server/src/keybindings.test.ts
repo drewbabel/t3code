@@ -463,7 +463,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const keybindings = yield* Keybindings.Keybindings;
       const target = { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" } as const;
-      const sibling = { ...target, key: "mod+n" };
+      const sibling = { ...target, key: "mod+shift+n" };
       const unrelated = { ...sibling, command: "threadPanel.toggle" } as const;
       yield* writeKeybindingsConfig(keybindingsConfigPath, [unrelated]);
 
@@ -492,7 +492,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       const keybindings = yield* Keybindings.Keybindings;
       const reset = { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" } as const;
-      const sibling = { ...reset, key: "mod+n" };
+      const sibling = { ...reset, key: "mod+shift+n" };
       yield* writeKeybindingsConfig(keybindingsConfigPath, []);
 
       const saved = yield* keybindings.upsertKeybindingRule({
@@ -517,8 +517,8 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       assert.deepEqual(
         saved.keybindings.filter((rule) => rule.command === added.command),
         SharedKeybindings.compileResolvedKeybindingsConfig([
-          { key: "mod+n", command: added.command, when: "!terminalFocus" },
           { key: "mod+shift+o", command: added.command, when: "!terminalFocus" },
+          { key: "mod+shift+n", command: added.command, when: "!terminalFocus" },
           added,
         ]),
       );

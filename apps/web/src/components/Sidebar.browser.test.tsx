@@ -111,8 +111,10 @@ function project(id: string): Project {
 
 describe("sidebar header new thread", () => {
   it.each([
-    { mode: "normal", count: 2, shift: false, picker: true },
+    { mode: "normal", count: 2, shift: false, picker: false },
+    { mode: "normal", count: 2, shift: true, picker: true },
     { mode: "boring", count: 1, shift: false, picker: false },
+    { mode: "normal", count: 1, shift: true, picker: false },
   ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();

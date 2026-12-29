@@ -38,8 +38,8 @@ const PRIMARY = EnvironmentId.make("primary");
 const A = EnvironmentId.make("a");
 const B = EnvironmentId.make("b");
 
-// The reporter's swap: Cmd+N opens a local thread instead of a regular one.
-const SWAPPED: KeybindingRule[] = [{ key: "mod+n", command: "chat.newLocal" }];
+// Cmd+N opens the project picker instead of starting in the current project.
+const SWAPPED: KeybindingRule[] = [{ key: "mod+n", command: "chat.new" }];
 const STALE: KeybindingRule[] = [{ key: "mod+n", command: "chat.newWithoutProject" }];
 
 function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean) {
@@ -107,7 +107,7 @@ describe("createShortcutKeybindingsAtom", () => {
         [B, environment("connected", config(SWAPPED))],
       ],
     });
-    expect(harness.cmdN()).toBe("chat.newLocal");
+    expect(harness.cmdN()).toBe("chat.new");
 
     harness.registry.set(
       harness.environmentsAtom,
@@ -124,21 +124,21 @@ describe("createShortcutKeybindingsAtom", () => {
     const aConfig = config(STALE);
     const bConfig = config(SWAPPED);
     const edited = config([{ key: "mod+n", command: "sidebar.toggle" }]);
-    expect(harness.cmdN()).toBe("chat.new");
+    expect(harness.cmdN()).toBe("chat.newLocal");
 
     // One mounted consumer follows config loading, edits, disconnects and reconnects.
     for (const [a, b, command] of [
-      [environment("offline", aConfig), environment("connected", bConfig), "chat.newLocal"],
-      [environment("connected", null), environment("connected", bConfig), "chat.newLocal"],
+      [environment("offline", aConfig), environment("connected", bConfig), "chat.new"],
+      [environment("connected", null), environment("connected", bConfig), "chat.new"],
       [
         environment("connected", aConfig),
         environment("connected", bConfig),
         "chat.newWithoutProject",
       ],
       [environment("connected", edited), environment("connected", bConfig), "sidebar.toggle"],
-      [environment("offline", edited), environment("connected", bConfig), "chat.newLocal"],
-      [environment("offline", edited), environment("offline", bConfig), "chat.new"],
-      [environment("reconnecting", edited), environment("offline", bConfig), "chat.new"],
+      [environment("offline", edited), environment("connected", bConfig), "chat.new"],
+      [environment("offline", edited), environment("offline", bConfig), "chat.newLocal"],
+      [environment("reconnecting", edited), environment("offline", bConfig), "chat.newLocal"],
       [
         environment("connected", aConfig),
         environment("offline", bConfig),
@@ -160,19 +160,19 @@ describe("createShortcutKeybindingsAtom", () => {
     const harness = makeHarness({
       environments: [[B, environment("connected", config(SWAPPED))]],
     });
-    expect(harness.cmdN()).toBe("chat.newLocal");
+    expect(harness.cmdN()).toBe("chat.new");
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, PRIMARY);
-    expect(harness.cmdN()).toBe("chat.new");
+    expect(harness.cmdN()).toBe("chat.newLocal");
 
     harness.registry.set(harness.primaryConfigAtom, config(STALE));
     expect(harness.cmdN()).toBe("chat.newWithoutProject");
 
     harness.registry.set(harness.primaryConfigAtom, null);
-    expect(harness.cmdN()).toBe("chat.new");
+    expect(harness.cmdN()).toBe("chat.newLocal");
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, null);
-    expect(harness.cmdN()).toBe("chat.newLocal");
+    expect(harness.cmdN()).toBe("chat.new");
   });
 
   it("produces identical shortcuts for overrides-only defaults, custom bindings, and unbinds", () => {
@@ -181,14 +181,14 @@ describe("createShortcutKeybindingsAtom", () => {
       primaryConfig: config([]),
     });
     expect(emptyOverrides.keybindings()).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
-    expect(emptyOverrides.cmdN()).toBe("chat.new");
+    expect(emptyOverrides.cmdN()).toBe("chat.newLocal");
 
     const unbindCmdN: KeybindingRule[] = [
-      { key: "mod+n", command: "chat.new", when: "false" },
-      { key: "mod+shift+o", command: "chat.new" },
+      { key: "mod+n", command: "chat.newLocal", when: "false" },
+      { key: "mod+shift+o", command: "chat.newLocal" },
     ];
     const resolvedFull = compileResolvedKeybindingsConfig([
-      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "chat.new"),
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "chat.newLocal"),
       ...unbindCmdN,
     ]);
     const overrides = extractKeybindingOverrides(resolvedFull);
@@ -207,7 +207,7 @@ describe("createShortcutKeybindingsAtom", () => {
         withUnbind.keybindings(),
         { platform: "MacIntel" },
       ),
-    ).toBe("chat.new");
+    ).toBe("chat.newLocal");
 
     // Re-declaring default `thread.steerQueuedMessage` rules after `composer.sendAlternate` preserves
     // both `Mod+Shift+Enter` and `Ctrl+Enter` steer precedence under `composerRequiresModifier`.

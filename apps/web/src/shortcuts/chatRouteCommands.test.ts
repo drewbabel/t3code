@@ -77,7 +77,7 @@ describe("new thread commands", () => {
     }
   });
 
-  it("starts in the project the sidebar is filtered to without opening the picker", () => {
+  it("opens the picker under a project filter, but not when an environment filter leaves one project", () => {
     using _settings = vi
       .spyOn(settings, "getClientSettings")
       .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
@@ -111,8 +111,8 @@ describe("new thread commands", () => {
       } as unknown as KeyboardEvent);
 
     start();
-    expect(openPicker).not.toHaveBeenCalled();
-    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+    expect(openPicker).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+    expect(handleNewThread).not.toHaveBeenCalled();
 
     const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
     _projects.mockReturnValue([project("idle"), remote]);
@@ -121,7 +121,8 @@ describe("new thread commands", () => {
       sidebarExcludedEnvironmentIds: [EnvironmentId.make("local")],
     });
     start();
-    expect(handleNewThread).toHaveBeenLastCalledWith({
+    expect(openPicker).toHaveBeenCalledOnce();
+    expect(handleNewThread).toHaveBeenCalledExactlyOnceWith({
       environmentId: "studio",
       projectId: "remote",
     });

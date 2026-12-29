@@ -1039,27 +1039,24 @@ describe("resolveScopedNewThreadProjectRef", () => {
   const api = { environmentId: "env-local", id: "api", memberProjectRefs: [local, remote] };
   const viewedWeb = { environmentId: "env-local", projectId: "web" };
 
-  it("starts in the one scoped project even while another project's thread is open", () => {
+  it("starts in the one visible project even while another project's thread is open", () => {
     expect(
       resolveScopedNewThreadProjectRef({
-        shiftKey: false,
         scopedProjectGroups: [api],
         viewed: viewedWeb,
       }),
     ).toBe(local);
     expect(
       resolveScopedNewThreadProjectRef({
-        shiftKey: false,
         scopedProjectGroups: [api],
         viewed: null,
       }),
     ).toBe(local);
   });
 
-  it("keeps the viewed thread's environment when that thread is in the scoped project", () => {
+  it("keeps the viewed thread's environment when that thread is in the visible project", () => {
     expect(
       resolveScopedNewThreadProjectRef({
-        shiftKey: false,
         scopedProjectGroups: [api],
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
