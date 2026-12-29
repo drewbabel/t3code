@@ -1165,10 +1165,33 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             }),
           ),
         );
+        const account = (providerInstanceId: string, homePath: string, showChats: boolean) => ({
+          providerInstanceId,
+          showChats,
+          configPath: `${homePath}/.claude.json`,
+        });
         expect(homes).toEqual([
-          { homePath: ownHome, providerInstanceId: "claudeAgent", showChats: true },
-          { homePath: sharedHome, providerInstanceId: "shared_shown", showChats: true },
-          { homePath: hiddenHome, providerInstanceId: "hidden", showChats: false },
+          {
+            homePath: ownHome,
+            providerInstanceId: "claudeAgent",
+            showChats: true,
+            accounts: [account("claudeAgent", ownHome, true)],
+          },
+          {
+            homePath: sharedHome,
+            providerInstanceId: "shared_shown",
+            showChats: true,
+            accounts: [
+              account("shared_shown", sharedHome, true),
+              account("shared_hidden", sharedHome, false),
+            ],
+          },
+          {
+            homePath: hiddenHome,
+            providerInstanceId: "hidden",
+            showChats: false,
+            accounts: [account("hidden", hiddenHome, false)],
+          },
         ]);
       }),
     );

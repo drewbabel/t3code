@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EventId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -11,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerConfig from "../config.ts";
@@ -30,6 +38,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ClaudeSessionSync from "./ClaudeSessionSync.ts";
+import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -37,6 +46,7 @@ import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const projectId = ProjectId.make("claude-session-sync-project");
+const scratchProjectId = ProjectId.make("claude-session-sync-scratch");
 const providerInstanceId = ProviderInstanceId.make("claudeAgent");
 const linkedInstanceId = ProviderInstanceId.make("claude_2");
 const sessionId = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
@@ -77,19 +87,26 @@ const makeSync = Effect.fn("ClaudeSessionSync.test.makeSync")(function* () {
     createdAt: timestamp,
     updatedAt: timestamp,
   };
-  yield* (yield* ProjectStore.ProjectStoreV2).apply({
-    type: "project.created",
-    eventId: EventId.make("seed:project"),
-    sequence: 1,
-    aggregateKind: "project",
-    aggregateId: projectId,
-    occurredAt: timestamp,
-    commandId: null,
-    causationEventId: null,
-    correlationId: null,
-    metadata: {},
-    payload: project,
-  });
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const scratchRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-scratch-sync-" });
+  for (const [index, payload] of [
+    project,
+    { ...project, projectId: scratchProjectId, title: "No project", workspaceRoot: scratchRoot },
+  ].entries()) {
+    yield* projectStore.apply({
+      type: "project.created",
+      eventId: EventId.make(`seed:project-${index}`),
+      sequence: index + 1,
+      aggregateKind: "project",
+      aggregateId: payload.projectId,
+      occurredAt: timestamp,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      payload,
+    });
+  }
   const linkedHomePath = path.join(
     yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-claude-link-" }),
     "claude-2",
@@ -149,17 +166,46 @@ const makeSync = Effect.fn("ClaudeSessionSync.test.makeSync")(function* () {
   );
   const sync = yield* ClaudeSessionSync.make.pipe(
     Effect.provide(
-      Layer.mergeAll(layerScanner, layerImporter, layerSettings).pipe(
-        Layer.provideMerge(layerOrchestrator),
-      ),
+      Layer.mergeAll(
+        layerScanner,
+        layerImporter,
+        layerSettings,
+        layerProjectService,
+        Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+          scratchRoot: Effect.succeedNone,
+          settledScratchRoot: Effect.succeedNone,
+          relocateScratchProject: Effect.void,
+          namedProjectsRoot: scratchRoot,
+          ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
+          isScratchProject: () => Effect.succeed(false),
+          folderForThread: () => Effect.succeedNone,
+          createNamedProject: () => Effect.die("unused"),
+        }),
+      ).pipe(Layer.provideMerge(layerOrchestrator)),
     ),
   );
-  const filePath = path.join(homePath, "projects", "-workspace", `${sessionId}.jsonl`);
-  yield* fileSystem.makeDirectory(path.dirname(filePath), { recursive: true });
-  const home = { homePath, providerInstanceId };
-  const linkedHome = { homePath: linkedHomePath, providerInstanceId: linkedInstanceId };
-  const append = Effect.fnUntraced(function* (text: string, from = home) {
-    yield* fileSystem.writeFileString(filePath, text, { flag: "a" });
+  const transcriptPath = (id: string) =>
+    path.join(homePath, "projects", "-workspace", `${id}.jsonl`);
+  yield* fileSystem.makeDirectory(path.dirname(transcriptPath(sessionId)), { recursive: true });
+  const [home] = yield* AgentSessionScanner.AgentSessionScanner.pipe(
+    Effect.flatMap((scanner) => scanner.claudeHomes),
+    Effect.provide(layerScanner),
+  );
+  if (home === undefined) return yield* Effect.die("No Claude folder");
+  const linkedHome = {
+    ...home,
+    homePath: linkedHomePath,
+    providerInstanceId: linkedInstanceId,
+  };
+  const append = Effect.fnUntraced(function* (text: string, from = home, id = sessionId) {
+    yield* fileSystem.writeFileString(transcriptPath(id), text, { flag: "a" });
+    yield* syncFile(from, transcriptPath(id));
+  });
+  const rewrite = Effect.fnUntraced(function* (text: string) {
+    yield* fileSystem.writeFileString(transcriptPath(sessionId), text);
+    yield* syncFile(home, transcriptPath(sessionId));
+  });
+  const syncFile = Effect.fnUntraced(function* (from: typeof home, filePath: string) {
     yield* fileSystem.utimes(filePath, now.epochMilliseconds / 1000, now.epochMilliseconds / 1000);
     yield* sync.syncTranscript({
       ...from,
@@ -187,7 +233,7 @@ const makeSync = Effect.fn("ClaudeSessionSync.test.makeSync")(function* () {
     Effect.flatMap((scanner) => scanner.claudeHomes),
     Effect.provide(layerScanner),
   );
-  return { append, claudeHomes, home, line, linkedHome };
+  return { append, claudeHomes, home, line, linkedHome, rewrite };
 });
 
 const threadTexts = Effect.gen(function* () {
@@ -221,7 +267,11 @@ it.effect("brings in a chat once when two Claude accounts share one folder", () 
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const { append, claudeHomes, home, line, linkedHome } = yield* makeSync();
-    expect(yield* claudeHomes).toEqual([{ ...home, showChats: true }]);
+    expect(yield* claudeHomes).toEqual([home]);
+    expect(home.accounts.map((account) => account.providerInstanceId)).toEqual([
+      providerInstanceId,
+      linkedInstanceId,
+    ]);
 
     yield* append(line("u1", "user", "Fix it"));
     yield* append(line("a1", "assistant", "Fixed"), linkedHome);
@@ -351,5 +401,184 @@ it.effect("does not bring back a synced thread the user deleted", () =>
         ({ text }) => text,
       ),
     ).not.toContain("Still here");
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("reads a rewritten transcript again without repeating or dropping messages", () =>
+  Effect.gen(function* () {
+    const { append, line, rewrite } = yield* makeSync();
+    const before = line("u1", "user", "Fix it") + line("a1", "assistant", "Fixed");
+    yield* append(before);
+    yield* rewrite(line("u1", "user", "Fix it") + line("u2", "user", "Shorter"));
+    expect(yield* threadTexts).toEqual(["Fix it", "Fixed", "Shorter"]);
+    yield* rewrite(before + line("u2", "user", "Shorter") + line("a2", "assistant", "Longer"));
+    expect(yield* threadTexts).toEqual(["Fix it", "Fixed", "Shorter", "Longer"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("keeps every message of a long chat from an older Claude Code", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, line } = yield* makeSync();
+    yield* append(
+      Array.from({ length: 450 }, (_, index) =>
+        line(`m${index}`, index % 2 === 0 ? "user" : "assistant", `Message ${index}`, {
+          entrypoint: undefined,
+          promptSource: undefined,
+        }),
+      ).join(""),
+    );
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"]);
+    expect(messages.map(({ text }) => text)).toEqual(
+      Array.from({ length: 450 }, (_, index) => `Message ${index}`),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("finishes an import that stopped before it was recorded", () =>
+  Effect.gen(function* () {
+    const { append, line } = yield* makeSync();
+    const sql = yield* SqlClient.SqlClient;
+    yield* append(line("u1", "user", "Fix it") + line("a1", "assistant", "Fixed"));
+    yield* sql`DELETE FROM provider_session_runtime`;
+    yield* append(line("u2", "user", "And the docs"));
+    yield* append(line("a2", "assistant", "Done"));
+    expect(yield* threadTexts).toEqual(["Fix it", "Fixed", "And the docs", "Done"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("follows a title changed in the terminal, but not over a rename in T3", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const { append, line } = yield* makeSync();
+    const title = (customTitle: string) =>
+      `${JSON.stringify({ type: "custom-title", customTitle, sessionId })}\n`;
+    yield* append(line("u1", "user", "Fix it") + title("First"));
+    yield* append(title("Second"));
+    const thread = yield* projections.getThread(threadId);
+    expect(thread.title).toBe("Second");
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("renamed"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...thread, title: "Mine" },
+        },
+      ],
+    });
+    yield* append(title("Third"));
+    expect((yield* projections.getThread(threadId)).title).toBe("Mine");
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("puts a session whose folder is gone under No project", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, line } = yield* makeSync();
+    yield* append(line("u1", "user", "Fix it", { cwd: "/nonexistent/folder" }));
+    expect((yield* projections.getThread(threadId)).projectId).toBe(scratchProjectId);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+const ownedByLinkedAccount = Effect.fnUntraced(function* (
+  { home, line }: Pick<Effect.Success<ReturnType<typeof makeSync>>, "home" | "line">,
+  linkedShowsChats: boolean,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const logins = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-claude-logins-" });
+  const accounts = yield* Effect.forEach(home.accounts, (account) =>
+    Effect.gen(function* () {
+      const configPath = `${logins}/${account.providerInstanceId}.json`;
+      const oauthAccount = { accountUuid: "me", organizationUuid: account.providerInstanceId };
+      yield* fileSystem.writeFileString(configPath, JSON.stringify({ oauthAccount }));
+      const showChats = account.providerInstanceId === linkedInstanceId ? linkedShowsChats : true;
+      return { ...account, configPath, showChats };
+    }),
+  );
+  const owner = { type: "session-owner", accountUuid: "me", organizationUuid: linkedInstanceId };
+  return {
+    text: `${JSON.stringify(owner)}\n${line("u1", "user", "Fix it")}`,
+    from: { ...home, accounts },
+  };
+});
+const linkedThreadId = ThreadId.make(`import:${linkedInstanceId}:${sessionId}`);
+
+it.effect("gives a terminal chat to the account it ran on", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, ...rest } = yield* makeSync();
+    const { text, from } = yield* ownedByLinkedAccount(rest, true);
+    yield* append(text, from);
+    const { modelSelection } = yield* projections.getThread(linkedThreadId);
+    expect(modelSelection.instanceId).toBe(linkedInstanceId);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("leaves out the chats of an account that is hidden", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, ...rest } = yield* makeSync();
+    const { text, from } = yield* ownedByLinkedAccount(rest, false);
+    yield* append(text, from);
+    expect(yield* Effect.option(projections.getThread(linkedThreadId))).toEqual(Option.none());
+    expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("adds terminal messages once to a chat that was started in T3", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const { append, line } = yield* makeSync();
+    yield* append(line("u0", "user", "Seed"));
+    const seed = yield* projections.getThread(threadId);
+    const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    const startedId = ThreadId.make("started-in-t3");
+    const session = "8a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const later = "2026-09-01T10:00:30.000Z";
+    const providerThread = {
+      ...providerThreads[0]!,
+      id: ProviderThreadId.make("started-provider-thread"),
+      appThreadId: startedId,
+      nativeThreadRef: { ...providerThreads[0]!.nativeThreadRef!, nativeId: session },
+    };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("started"),
+          type: "thread.created",
+          threadId: startedId,
+          occurredAt: now,
+          payload: {
+            ...seed,
+            id: startedId,
+            title: "Started here",
+            historyOrigin: "native",
+            activeProviderThreadId: providerThread.id,
+            lineage: { ...seed.lineage, rootThreadId: startedId },
+          },
+        },
+        AgentSessionImporter.providerThreadEvent(startedId, providerThread),
+      ],
+    });
+    const from = { session };
+    const own = { entrypoint: "t3-code", promptSource: "sdk" };
+    const typed = { timestamp: later };
+    yield* append(line("s1", "user", "Asked in T3", own), undefined, from.session);
+    yield* append(
+      line("s2", "user", "Asked in the terminal", typed) +
+        line("s3", "assistant", "Answered there", typed),
+      undefined,
+      from.session,
+    );
+    yield* append(line("s4", "assistant", "Answered in T3", own), undefined, from.session);
+    const { messages } = yield* projections.getThreadRecords(startedId, ["messages"]);
+    expect(messages.map(({ text }) => text)).toEqual(["Asked in the terminal", "Answered there"]);
+    expect((yield* projections.getThread(startedId)).title).toBe("Started here");
+    const importedId = ThreadId.make(`import:claudeAgent:${session}`);
+    expect(yield* Effect.option(projections.getThread(importedId))).toEqual(Option.none());
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );

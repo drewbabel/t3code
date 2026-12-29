@@ -389,7 +389,7 @@ const makeImporter = Effect.fn(function* (
             AgentSessionScanner.AgentSessionScanner.of({
               scan: Effect.die("unused in AgentSessionImporter tests"),
               claudeHomes: Effect.succeed([]),
-              findProject: () => Effect.succeed(null),
+              findProject: () => Effect.succeed({ projectId: null, root: null, worktree: null }),
               recentThreads: () => Stream.fromIterable(candidates),
             }),
           ),
