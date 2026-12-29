@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     projectId: ProjectId;
     title: string;
+    modelSelection: { instanceId: string };
     worktreePath: string | null;
     lineage: {
       parentThreadId: ThreadId | null;
@@ -173,6 +174,7 @@ vi.mock("../state/entities", () => ({
   readProject: () => ({ workspaceRoot: "/project" }),
   readProjects: () => state.projects,
   readDelegatedUnderParent: () => new Set(),
+  readHiddenChatInstances: () => [],
 }));
 vi.mock("../components/Sidebar.logic", () => ({
   getFallbackThreadIdAfterDelete: () => null,
@@ -349,6 +351,7 @@ beforeEach(() => {
       id: target.threadId,
       projectId: ProjectId.make("project"),
       title: "Thread",
+      modelSelection: { instanceId: "claudeAgent" },
       worktreePath: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: target.threadId },
       session: null,
