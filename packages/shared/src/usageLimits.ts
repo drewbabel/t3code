@@ -320,7 +320,22 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 });
 
 // Include every enabled login, even unreadable workspaces.
-function accountKeyResolver(reports: Iterable<AccountReport>) {
+function accountKeyResolver(
+  machines: ReadonlyArray<ReadonlyArray<AccountReport>>,
+  others: ReadonlyArray<AccountReport> = [],
+) {
+  const reports = [...machines.flat(), ...others];
+  const ambiguous = new Set<string>();
+  for (const logins of machines) {
+    const seen = new Map<string, AccountReport>();
+    for (const login of logins) {
+      if (!login.email?.trim()) continue;
+      const key = accountKey(login.driver, login.email)!;
+      const first = seen.get(key);
+      if (first === undefined) seen.set(key, login);
+      else if (!first.workspaceId || !login.workspaceId) ambiguous.add(key);
+    }
+  }
   const workspaces = new Map<string, Set<string>>();
   for (const report of reports) {
     const key = accountKey(report.driver, report.email, report.usageLimits);
@@ -332,22 +347,25 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
     const key = accountKey(report.driver, report.email, report.usageLimits);
     if (!key) return null;
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
+    if (ambiguous.has(key)) return null;
     const known = workspaces.get(key);
     if (!known) return key;
     return known.size === 1 ? `${key}:${[...known][0]}` : null;
   };
 }
 
+const nativeLogins = (providers: ReadonlyArray<ServerProvider>) =>
+  providers.filter((provider) => provider.enabled).map(nativeReport);
+
 const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
 
 function limitAccountKeyResolver(presentations: LimitPresentations) {
+  const configs = [...presentations.values()].map((presentation) => presentation.serverConfig);
   return accountKeyResolver(
-    [...presentations.values()].flatMap((presentation) => [
-      ...(presentation.serverConfig?.providers ?? [])
-        .filter((provider) => provider.enabled)
-        .map(nativeReport),
-      ...(presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) => source.accounts),
-    ]),
+    configs.map((config) => nativeLogins(config?.providers ?? [])),
+    configs.flatMap((config) =>
+      (config?.usageLimitSources ?? []).flatMap((source) => source.accounts),
+    ),
   );
 }
 
@@ -763,6 +781,18 @@ export function collectLimitPools(
   });
 }
 
+export function collectAccountLimitPools(
+  accounts: readonly LimitAccount[],
+  now: number,
+): readonly LimitPool[] {
+  const drivers = [...new Set(accounts.map((account) => account.driver))];
+  return drivers.flatMap((driver) =>
+    accounts
+      .filter((account) => account.driver === driver)
+      .flatMap((account) => collectLimitPools([account], now)),
+  );
+}
+
 function accountSortName(account: LimitAccount): string {
   return (account.displayName ?? account.email ?? account.key).toLowerCase();
 }
@@ -1081,24 +1111,19 @@ export function resetCountdown(
   return { kind: "in", ms: resetsAt - now };
 }
 
-/** The other signed-in accounts of an instance's driver that show in Usage and report limits. */
 export function otherUsageAccounts(
   instanceId: ProviderInstanceId | null,
   providers: readonly ServerProvider[],
-  instances: ServerSettings["providerInstances"],
 ): readonly (ServerProvider & { readonly usageLimits: ServerProviderUsageLimits })[] {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
   if (!selected) return [];
-  const resolveKey = accountKeyResolver(
-    providers.filter((provider) => provider.enabled).map(nativeReport),
-  );
-  const seen = new Set([resolveKey(nativeReport(selected))]);
+  const resolveKey = accountKeyResolver([nativeLogins(providers)]);
+  const seen = new Set<string | null>([resolveKey(nativeReport(selected))]);
   return providersWithLimits(providers).flatMap((provider) => {
     const { usageLimits } = provider;
     if (
       provider.instanceId === instanceId ||
       provider.driver !== selected.driver ||
-      instances[provider.instanceId]?.usageAccess !== "allowed" ||
       !usageLimits ||
       limitsNotice(usageLimits) !== null
     )
@@ -1110,27 +1135,29 @@ export function otherUsageAccounts(
   });
 }
 
-/** The other account with the most weekly allowance left for a model, if one can still run it. */
-export function otherAccountWeeklyRoom(
+export function otherAccountsWeeklyRoom(
   instanceId: ProviderInstanceId | null,
   model: string | null,
   providers: readonly ServerProvider[],
-  instances: ServerSettings["providerInstances"],
   now: number,
-): { readonly name: string; readonly left: number } | null {
-  let best: { readonly name: string; readonly left: number } | null = null;
-  for (const provider of otherUsageAccounts(instanceId, providers, instances)) {
-    if (exhaustedUsageWindow(provider, now, model)) continue;
-    const weekly = provider.usageLimits.windows.filter(
-      (window) => window.kind === "weekly" && windowLimitsModel(window, model),
-    );
-    if (weekly.length === 0) continue;
-    const left = Math.min(...weekly.map(remainingPercent));
-    if (left > (best?.left ?? 0)) {
-      best = { name: provider.displayName?.trim() || String(provider.instanceId), left };
-    }
-  }
-  return best;
+): ReadonlyArray<{ readonly name: string; readonly left: number }> {
+  return otherUsageAccounts(instanceId, providers)
+    .flatMap((provider) => {
+      if (exhaustedUsageWindow(provider, now, model)) return [];
+      const weekly = provider.usageLimits.windows.filter(
+        (window) => window.kind === "weekly" && windowLimitsModel(window, model),
+      );
+      const left = Math.min(...weekly.map(remainingPercent));
+      return weekly.length > 0 && left > 0
+        ? [
+            {
+              name: provider.displayName?.trim() || String(provider.instanceId),
+              left,
+            },
+          ]
+        : [];
+    })
+    .sort((a, b) => b.left - a.left);
 }
 
 export const USAGE_LIMITS_COMMAND = {
@@ -1265,10 +1292,10 @@ export function collectProviderUsageLimits(
   if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources))) {
     return null;
   }
-  const resolveKey = accountKeyResolver([
-    ...providers.filter((provider) => provider.enabled).map(nativeReport),
-    ...sources.flatMap((source) => source.accounts),
-  ]);
+  const resolveKey = accountKeyResolver(
+    [nativeLogins(providers)],
+    sources.flatMap((source) => source.accounts),
+  );
   // Behind a hub, a local login counts only when it is one of the accounts the hub routes to.
   const routedKeys =
     hubs.length > 0

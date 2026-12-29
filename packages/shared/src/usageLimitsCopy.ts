@@ -13,7 +13,7 @@ import {
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
   type LimitPresentations,
-  otherAccountWeeklyRoom as otherAccountWeeklyRoomWith,
+  otherAccountsWeeklyRoom as otherAccountsWeeklyRoomWith,
   limitsNotice as limitsNoticeWith,
   type ResetCreditChoice,
   resetCountdown,
@@ -86,12 +86,14 @@ export function collectLimitNotices(
 }
 
 /** @public */
-export function otherAccountWeeklyRoom(
+export function otherAccountsWeeklyRoom(
   resolve: M,
-  ...input: Parameters<typeof otherAccountWeeklyRoomWith>
+  ...input: Parameters<typeof otherAccountsWeeklyRoomWith>
 ): string | null {
-  const room = otherAccountWeeklyRoomWith(...input);
-  return room && resolve(msg`${{ name: room.name }} has ${{ left: room.left }}% left this week`);
+  const rooms = otherAccountsWeeklyRoomWith(...input).map(({ name, left }) =>
+    resolve(msg`${{ name }} has ${{ left }}% left this week`),
+  );
+  return rooms.join(" · ") || null;
 }
 
 /** @public */

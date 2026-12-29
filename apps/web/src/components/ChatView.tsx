@@ -15,7 +15,7 @@ import {
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { otherAccountWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
+import { otherAccountsWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -3210,12 +3210,11 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
-          otherAccountRoom: otherAccountWeeklyRoom(
+          otherAccountRoom: otherAccountsWeeklyRoom(
             messages,
             activeThreadShell.modelSelection.instanceId,
             activeThreadShell.modelSelection.model,
             providerStatuses,
-            settings.providerInstances,
             limitRecoveryNowMs,
           ),
           onChange: async (limitRecovery) => {

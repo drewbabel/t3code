@@ -13,7 +13,7 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { otherAccountWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
+import { otherAccountsWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -94,12 +94,11 @@ function UsageLimitRecoveryCardContent(props: {
     !runId
   )
     return null;
-  const room = otherAccountWeeklyRoom(
+  const room = otherAccountsWeeklyRoom(
     m,
     thread.modelSelection.instanceId,
     thread.modelSelection.model,
     config?.providers ?? [],
-    config?.settings.providerInstances ?? {},
     nowMs,
   );
   const resumes = canSchedule && scheduled;

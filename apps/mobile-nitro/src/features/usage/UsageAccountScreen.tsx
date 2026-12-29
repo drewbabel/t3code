@@ -10,8 +10,8 @@ import type {
   ServerProviderResetCredits,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
+  collectAccountLimitPools,
   collectLimitAccounts,
-  collectLimitPools,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -184,8 +184,8 @@ export function UsageAccountScreen() {
   );
   const accounts = collectLimitAccounts(selected);
   const account = accounts.find((candidate) => candidate.key === accountKey);
-  const pool = collectLimitPools(accounts, now)
-    .find((candidate) => candidate.driver === account?.driver)
+  const pool = collectAccountLimitPools(accounts, now)
+    .find((candidate) => candidate.accounts[0]?.key === accountKey)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;

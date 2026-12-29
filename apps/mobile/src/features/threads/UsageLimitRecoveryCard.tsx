@@ -14,7 +14,7 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { otherAccountWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
+import { otherAccountsWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
 import * as Clipboard from "expo-clipboard";
 import { useMessages, T, useGT } from "gt-react-native";
 
@@ -78,12 +78,11 @@ export function UsageLimitRecoveryCard({
     !runId
   )
     return null;
-  const room = otherAccountWeeklyRoom(
+  const room = otherAccountsWeeklyRoom(
     m,
     thread.modelSelection.instanceId,
     thread.modelSelection.model,
     serverConfig?.providers ?? [],
-    serverConfig?.settings.providerInstances ?? {},
     nowMs,
   );
   const resumes = canSchedule && scheduled;

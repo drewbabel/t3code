@@ -1,8 +1,8 @@
 import {
   CHATGPT_USAGE_URL,
+  collectAccountLimitPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
-  collectLimitPools,
   displayLimitWindows,
   type LimitAccount,
   type LimitPool,
@@ -19,7 +19,6 @@ import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/prov
 import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
-  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -104,7 +103,7 @@ function AccountAvatar({
   readonly badgeText: string | undefined;
   readonly className?: string;
 }) {
-  if (account.redeem) {
+  if (account.namedBy) {
     return (
       <ProviderInstanceIcon
         driverKind={account.driver}
@@ -249,7 +248,7 @@ function SegmentPopover({
         ) : null}
         {reset && reset.restoresPercent > 0 ? (
           <Row label={gt({ context: "a reset credit restores part of the pool" })`Restores`}>
-            {gt`+${{ percent: reset.restoresPercent }}% of pool`}
+            {`+${reset.restoresPercent}%`}
           </Row>
         ) : null}
       </dl>
@@ -802,10 +801,14 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
 
 function PoolSection({
   pool,
+  account,
+  badgeText,
   now,
   links,
 }: {
   readonly pool: LimitPool;
+  readonly account: LimitAccount | undefined;
+  readonly badgeText: string | undefined;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
@@ -819,12 +822,15 @@ function PoolSection({
         <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
           <ProviderInstanceIcon
             driverKind={pool.driver}
-            displayName={label}
+            displayName={account?.displayName ?? label}
+            accentColor={account?.accentColor}
+            showBadge={Boolean(account?.displayName)}
+            badgeText={badgeText}
             indicatorBackground="var(--background)"
             className="size-5"
             iconClassName="size-4 text-foreground/80"
           />
-          {label}
+          {account ? <AccountName account={account} /> : label}
         </h2>
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
@@ -860,7 +866,7 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const pools = collectAccountLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -878,15 +884,24 @@ export function UsageLimitsPooled({
         </p>
       ) : null}
       <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
+        {pools.map((pool, index) => {
+          const [account] = pool.accounts;
+          const siblings = pools.filter((candidate) => candidate.driver === pool.driver);
+          return (
             <PoolSection
+              key={account?.key ?? pool.driver}
               pool={pool}
+              account={siblings.length > 1 ? account : undefined}
+              badgeText={account && pickerInitials(account, presentations)}
               now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
+              links={
+                pools[index - 1]?.driver === pool.driver
+                  ? []
+                  : externalLinks.filter((link) => link.driver === pool.driver)
+              }
             />
-          </Fragment>
-        ))}
+          );
+        })}
       </SegmentPopoverContext>
       <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
         {({ payload }) =>
