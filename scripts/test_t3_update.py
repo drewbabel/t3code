@@ -292,11 +292,14 @@ class Swapping(Case):
         self.quiet(self.tool.install, False)
         self.add_chat("after")
         self.chats.close()
-        for count in range(3):
+        self.killed("undo", "exchange", 0)
+        with self.assertRaisesRegex(self.tool.Stop, "installed already"):
+            self.tool.install(False)
+        self.assertEqual((self.which(), self.titles()), ("new", ["before", "after"]))
+        for count in (1, 2):
             with self.subTest(count):
                 self.killed("undo", "exchange", count)
-                self.assertIn(self.titles(), (["before"], ["before", "after"]))
-                self.assertEqual(self.which(), "new")
+                self.assertEqual((self.which(), self.titles()), ("new", ["before"]))
         with self.assertRaisesRegex(self.tool.Stop, "cut short"):
             self.tool.install(False)
         place = self.saved()[0]
@@ -306,6 +309,28 @@ class Swapping(Case):
         kept = [self.titles(f"{folder}/userdata/statev2.sqlite") for folder in self.replaced(place)]
         self.assertIn(["before", "after"], kept)
         self.assertFalse(os.path.exists(f"{place}/undoing.json"))
+
+    def test_an_undo_killed_at_its_end_is_closed(self):
+        self.chats.close()
+        for step, count in (("must_not_run", 3), ("report", 0)):
+            for action, said in ((self.tool.undo, "complete already"), (self.tool.install, "ready to install")):
+                with self.subTest(f"{step} {said}"):
+                    self.quiet(self.tool.install, False)
+                    self.killed("undo", step, count)
+                    self.assertEqual(self.which(), "old")
+                    if step == "report" and action == self.tool.undo:
+                        continue
+                    self.assertIn(said, self.quiet(action, True))
+                    self.assertEqual((self.saved(), self.titles()), ([], ["before"]))
+
+    def test_a_branch_that_cannot_move_leaves_no_build(self):
+        place = f"{self.root}/base/releases/r"
+        record = self.tool.read_json(f"{place}/release.json")
+        self.set(newest_release=lambda: "v0.1.19", is_ancestor=lambda *a: False, merge=lambda tag: "")
+        self.set(build=lambda folder, tag: (place, record), take_into_branch=mock.Mock(side_effect=self.tool.Stop("no")))
+        with mock.patch("os.nice"), self.assertRaises(self.tool.Stop):
+            self.tool.update(False, False)
+        self.assertEqual(self.tool.newest("releases", "release.json"), [])
 
     def test_undo_with_a_refused_way_back_loses_nothing(self):
         self.quiet(self.tool.install, False)
