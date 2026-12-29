@@ -23,3 +23,10 @@ Repository and package scripts are written in TypeScript with Effect and `effect
 ## Exceptions
 
 Workflow helpers in `.github/scripts/*.cjs` and thin bootstrap shims that run before dependencies exist (such as `scripts/install.sh` / `scripts/install.ps1` and the zero-dependency `scripts/npm-launcher/t3.mjs`) and e2e test files under `scripts/scenarios/` (which run under the `e2e` runner) do not use `effect/cli`.
+
+`scripts/t3-update.py` is Python because it merges a new release before that release's dependencies are installed, and swaps the app and its SQLite data while T3 is closed. It uses only the standard library. Its tests are in `scripts/test_t3_update.py`.
+
+- `scripts/t3-update.py` merges the newest T3 Code release into `drew` in a separate worktree, checks it, and builds and tries the signed app. It never closes T3.
+- `--install`, from Terminal, puts the newest build in when no chat is working, and saves the old app and data in `~/.t3-update/saved`.
+- `--undo`, from Terminal, brings them back and keeps the newer ones beside the save.
+- `--dry-run` with any of them says what would happen.
