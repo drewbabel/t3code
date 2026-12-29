@@ -278,11 +278,16 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   ),
 );
 
+const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
+  Layer.provide(layerProjectService),
+);
 const layerClaudeSessionSyncProvided = ClaudeSessionSync.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerAgentSessionScannerProvided,
       layerAgentSessionImporterProvided,
+      layerProjectService,
+      layerManagedProjectFoldersProvided,
       layerOrchestratorProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -307,9 +312,6 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
   Layer.provide(layerProjectService),
   // Whether a thread came from a linked environment, which skips setup.
   Layer.provide(ProjectionStore.layer),
-);
-const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
-  Layer.provide(layerProjectService),
 );
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(

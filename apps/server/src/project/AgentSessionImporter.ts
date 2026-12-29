@@ -118,8 +118,16 @@ function dateTime(value: string): DateTime.Utc {
 const messageEvents = (input: {
   readonly threadId: ThreadId;
   readonly index: number;
+  readonly key?: string;
   readonly message: ImportedHistory.ImportedHistoryMessage;
 }) => ImportedHistory.importedMessageEvents({ prefix: IMPORT_EVENT_PREFIX, ...input });
+
+const INDEXED_MESSAGE_ID = /:\d{6}$/;
+
+export interface LiveAgentSession {
+  readonly session: AgentSessionScanner.ImportableAgentSession;
+  readonly settled: boolean;
+}
 
 const importedContextUsage = (thread: AgentSessionScanner.AgentSessionThread) =>
   thread.contextTokens === null ? null : { usedTokens: thread.contextTokens };
@@ -183,7 +191,7 @@ const make = Effect.gen(function* () {
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
-    live?: AgentSessionScanner.LiveClaudeTranscript,
+    live?: LiveAgentSession,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
@@ -217,13 +225,16 @@ const make = Effect.gen(function* () {
               return isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
             }),
           );
-    const runtimeRows = yield* runtimes
-      .list()
-      .pipe(
-        Effect.mapError(
-          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
-        ),
-      );
+    const runtimeRows =
+      live !== undefined
+        ? []
+        : yield* runtimes
+            .list()
+            .pipe(
+              Effect.mapError(
+                (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+              ),
+            );
     // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
     // A deleted thread's transcripts are not imported any more, so the scan reads them again.
     const importedRows = runtimeRows.flatMap((runtime) => {
@@ -251,7 +262,10 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources, live);
+    const outcomes =
+      live === undefined
+        ? scanner.recentThreads(project.workspaceRoot, completedSources)
+        : Stream.succeed(live.session);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -349,6 +363,9 @@ const make = Effect.gen(function* () {
                 if (lockedThread.deletedAt !== null || lockedThread.historyOrigin !== "v1_import") {
                   return "thread-diverged" as const;
                 }
+                // Owned by session sync
+                if (stored.some(({ id }) => !INDEXED_MESSAGE_ID.test(id)))
+                  return "existing" as const;
                 const changed = thread.messages.flatMap((message, index) =>
                   stored[index]?.role === message.role && stored[index]?.text === message.text
                     ? []
@@ -462,8 +479,8 @@ const make = Effect.gen(function* () {
             createdAt,
             updatedAt,
             archivedAt: null,
-            settledOverride: live === undefined ? "settled" : null,
-            settledAt: live === undefined ? updatedAt : null,
+            settledOverride: live?.settled === false ? null : "settled",
+            settledAt: live?.settled === false ? null : updatedAt,
             unsettledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
@@ -515,8 +532,8 @@ const make = Effect.gen(function* () {
                   }),
                 ]
               : []),
-            ...thread.messages.flatMap((message, index) =>
-              messageEvents({ threadId, index, message }),
+            ...thread.messages.flatMap(({ key, ...message }, index) =>
+              messageEvents({ threadId, index, message, ...(key === undefined ? {} : { key }) }),
             ),
             providerThreadEvent(threadId, providerThread),
           ];

@@ -1,6 +1,12 @@
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous digests of 4 KB while thousands of transcripts are read
+import * as NodeCrypto from "node:crypto";
+
 import type { AgentSessionImportSource } from "@t3tools/contracts/agentSessions";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -17,39 +23,65 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import * as ClaudeResetCredits from "../provider/claudeResetCredits.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
+import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
+import * as ProjectService from "./ProjectService.ts";
 
 const SETTLE_DELAY = "500 millis";
 const WATCH_RETRY_DELAY = "1 minute";
 const MAX_WATCH_RETRIES = 60;
+// Window loads first
+const CATCH_UP_DELAY = "2 seconds";
 const HEAD_BLOCK_BYTES = 128 * 1024;
-const MAX_HEAD_BYTES = 8 * 1024 * 1024;
-const APPEND_BLOCK_BYTES = 4 * 1024 * 1024;
+const BLOCK_BYTES = 1024 * 1024;
 const MAX_RECORD_BYTES = 256 * 1024 * 1024;
-const CATCH_UP_MARGIN_MS = Duration.toMillis("1 day");
-const UNKNOWN_PROJECT_RETRY_MS = Duration.toMillis("5 minutes");
+const SHORT_RECORD_BYTES = 2 * 1024;
+const TAIL_BYTES = 4 * 1024;
+const ACTIVE_THREAD_MS = Duration.toMillis("1 day");
+const PROJECT_RETRY_MS = Duration.toMillis("5 minutes");
+const FOLDER_CACHE_MS = Duration.toMillis("1 minute");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const TRANSCRIPT_PATH =
   /(?:^|[\\/])([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.jsonl$/i;
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+// Skips tool output
+const NEEDED_RECORDS = [
+  '"type":"user"',
+  '"type":"assistant"',
+  '"queued_command"',
+  '-title"',
+  '"session-owner"',
+  '"compactMetadata"',
+];
+function mayMatter(line: Buffer): boolean {
+  if (line.byteLength <= SHORT_RECORD_BYTES) return true;
+  if (!NEEDED_RECORDS.some((marker) => line.includes(marker))) return false;
+  return !line.includes('"type":"tool_result"') || line.includes('"type":"text"');
+}
 const decodeOrigin = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.optional(Schema.Unknown),
     uuid: Schema.optional(Schema.Unknown),
     entrypoint: Schema.optional(Schema.Unknown),
     promptSource: Schema.optional(Schema.Unknown),
+    accountUuid: Schema.optional(Schema.Unknown),
+    organizationUuid: Schema.optional(Schema.Unknown),
   }),
 );
 
@@ -57,11 +89,32 @@ interface TranscriptFile extends AgentSessionScanner.ClaudeHome {
   readonly filePath: string;
 }
 
+interface KeyedMessage {
+  readonly key: string;
+  readonly entrypoint: unknown;
+  readonly message: AgentSessionScanner.AgentSessionThreadMessage;
+}
+
+const digest = (bytes: Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("base64url");
+
+const messageKey = (role: string, text: string, createdAtMs: number) =>
+  `${role}\0${createdAtMs}\0${text}`;
+
 const importedSources = (runtimePayload: unknown) =>
   AgentSessionScanner.decodeImportedTranscriptPayload(runtimePayload).pipe(
     Option.flatMapNullishOr((payload) => payload.importedTranscripts),
     Option.getOrElse((): ReadonlyArray<AgentSessionImportSource> => []),
   );
+
+const isUnchanged = (
+  source: AgentSessionImportSource,
+  identity: ReturnType<typeof AgentSessionScanner.transcriptIdentity>,
+) =>
+  source.tailHash !== undefined &&
+  source.size === identity.size &&
+  source.mtimeMs === identity.mtimeMs &&
+  String(source.inode) === String(identity.inode);
 
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -75,8 +128,16 @@ export const make = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const projects = yield* ProjectService.ProjectService;
+  const projectFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const sql = yield* SqlClient.SqlClient;
+  const oneAtATime = yield* Semaphore.make(1);
   const skipUntilMs = new Map<string, number>();
-  const syncedTitles = new Map<ThreadId, string>();
+  const folders = new Map<
+    string,
+    { readonly untilMs: number; readonly match: AgentSessionScanner.AgentSessionProjectMatch }
+  >();
+  const signedIn = new Map<string, { readonly untilMs: number; readonly owner: string }>();
 
   const readRecords = Effect.fnUntraced(function* (
     file: FileSystem.File,
@@ -89,10 +150,14 @@ export const make = Effect.gen(function* () {
       if (block === null) return null;
       const length = block.lastIndexOf(10) + 1;
       if (length > 0) {
-        const records = new TextDecoder()
-          .decode(block.subarray(0, length))
-          .split("\n")
-          .flatMap((line) => Option.toArray(decodeJson(line)));
+        const contents = Buffer.from(block.buffer, block.byteOffset, length);
+        const records: Array<unknown> = [];
+        for (let start = 0; start < length;) {
+          const end = contents.indexOf(10, start);
+          const line = contents.subarray(start, end);
+          if (mayMatter(line)) records.push(...Option.toArray(decodeJson(line.toString())));
+          start = end + 1;
+        }
         return { endOffset: offset + length, records };
       }
       if (block.byteLength < bytes) return null;
@@ -100,101 +165,231 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
-  const findTypedPrompt = Effect.fn("ClaudeSessionSync.findTypedPrompt")(function* (
-    filePath: string,
+  const readTailHash = Effect.fnUntraced(function* (file: FileSystem.File, offset: number) {
+    const start = Math.max(0, offset - TAIL_BYTES);
+    yield* file.seek(BigInt(start), "start");
+    const tail = Option.getOrNull(yield* file.readAlloc(offset - start));
+    return tail?.byteLength === offset - start ? digest(tail) : undefined;
+  });
+
+  const findAccount = Effect.fnUntraced(function* (
+    home: AgentSessionScanner.ClaudeHome,
+    owner: string | undefined,
+    now: number,
   ) {
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const file = yield* fileSystem.open(filePath, { flag: "r" });
-        let cwd: string | null = null;
-        for (let offset = 0; offset < MAX_HEAD_BYTES;) {
-          const block = yield* readRecords(file, offset, HEAD_BLOCK_BYTES);
-          if (block === null) return "undecided" as const;
-          offset = block.endOffset;
-          for (const value of block.records) {
-            const origin = Option.getOrNull(decodeOrigin(value));
-            if (origin?.type !== "user" && origin?.type !== "assistant") continue;
-            if (origin.entrypoint !== "cli") return "not-typed" as const;
-            const record = AgentSessionScanner.readClaudeRecord(value, "");
-            cwd ??= record?.cwd ?? null;
-            if (record?.message?.role !== "user") continue;
-            if (origin.promptSource === "system" || origin.promptSource === "sdk") continue;
-            if (cwd !== null) return { cwd };
-          }
-        }
-        return "not-typed" as const;
-      }),
-    );
+    if (owner === undefined) return undefined;
+    for (const account of home.accounts) {
+      let known = signedIn.get(account.configPath);
+      if (known === undefined || known.untilMs <= now) {
+        const login = yield* ClaudeResetCredits.readClaudeOauthAccount(account.configPath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+        );
+        known = {
+          untilMs: now + FOLDER_CACHE_MS,
+          owner: login === undefined ? "" : `${login.accountUuid}\0${login.organizationUuid}`,
+        };
+        signedIn.set(account.configPath, known);
+      }
+      if (known.owner === owner) return account;
+    }
+    return undefined;
+  });
+
+  const findFolder = Effect.fnUntraced(function* (cwd: string | null, now: number) {
+    const key = cwd ?? "";
+    const known = folders.get(key);
+    if (known !== undefined && known.untilMs > now) return known.match;
+    let match: AgentSessionScanner.AgentSessionProjectMatch =
+      cwd === null
+        ? { projectId: null, root: null, worktree: null }
+        : yield* scanner.findProject(cwd);
+    if (match.projectId === null) {
+      const id = `claude-session-sync:${NodeCrypto.randomUUID()}`;
+      match =
+        match.root === null
+          ? { ...(yield* projectFolders.ensureScratchProject), root: null, worktree: null }
+          : {
+              ...match,
+              projectId: (yield* projects.bootstrap({
+                commandId: CommandId.make(id),
+                projectId: ProjectId.make(NodeCrypto.randomUUID()),
+                title: path.basename(match.root) || match.root,
+                workspaceRoot: match.root,
+              })).project.id,
+            };
+    }
+    folders.set(key, { untilMs: now + FOLDER_CACHE_MS, match });
+    return match;
   });
 
   const importTranscript = Effect.fn("ClaudeSessionSync.importTranscript")(function* (
     transcript: TranscriptFile,
-    mtimeMs: number,
+    identity: ReturnType<typeof AgentSessionScanner.transcriptIdentity>,
+    now: number,
   ) {
     const { filePath } = transcript;
-    const prompt = yield* findTypedPrompt(filePath);
-    if (prompt === "undecided") return;
-    if (prompt === "not-typed") {
-      skipUntilMs.set(filePath, Infinity);
-      return;
-    }
-    const projectId = yield* scanner.findProject(prompt.cwd);
-    if (projectId === null) {
-      const now = DateTime.toEpochMillis(yield* DateTime.now);
-      skipUntilMs.set(filePath, now + UNKNOWN_PROJECT_RETRY_MS);
-      return;
-    }
-    const result = yield* importer.importRecentAgentThreads(
-      { projectId },
-      { ...transcript, cwd: prompt.cwd, mtimeMs },
+    const sessionId = path.basename(filePath, ".jsonl");
+    const reader = AgentSessionScanner.createClaudeSessionReader();
+    let isChat: boolean | undefined;
+    let cwd: string | null = null;
+    let owner: string | undefined;
+    let endOffset = 0;
+    const tailHash = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(filePath, { flag: "r" });
+        while (endOffset < identity.size) {
+          const bytes = endOffset === 0 ? HEAD_BLOCK_BYTES : BLOCK_BYTES;
+          const block = yield* readRecords(file, endOffset, bytes);
+          if (block === null) break;
+          endOffset = block.endOffset;
+          for (const value of block.records) {
+            const origin = Option.getOrNull(decodeOrigin(value));
+            if (origin?.type === "session-owner") {
+              owner = `${origin.accountUuid}\0${origin.organizationUuid}`;
+            }
+            if (origin?.type === "user" || origin?.type === "assistant") {
+              // Older versions omit entrypoint
+              isChat ??= origin.entrypoint === undefined || origin.entrypoint === "cli";
+              if (!isChat) return undefined;
+              cwd ??= AgentSessionScanner.readClaudeRecord(value, "")?.cwd ?? null;
+            }
+            reader.push(value);
+          }
+        }
+        return yield* readTailHash(file, endOffset);
+      }),
     );
-    if (result.importedCount === 0 && result.skippedCount === 0) {
+    if (isChat === false) skipUntilMs.set(filePath, Infinity);
+    if (isChat !== true || tailHash === undefined) return;
+    const account = yield* findAccount(transcript, owner, now);
+    if (account?.showChats === false) {
       skipUntilMs.set(filePath, Infinity);
+      return;
     }
+    const providerInstanceId = account?.providerInstanceId ?? transcript.providerInstanceId;
+    const thread = reader.finish({
+      providerInstanceId,
+      sessionId,
+      mtimeMs: identity.mtimeMs ?? now,
+    });
+    if (thread === null) return;
+    const folder = yield* findFolder(cwd, now).pipe(
+      Effect.tapError(() => Effect.sync(() => skipUntilMs.set(filePath, now + PROJECT_RETRY_MS))),
+    );
+    if (folder.projectId === null) return;
+    yield* importer.importRecentAgentThreads(
+      { projectId: folder.projectId },
+      {
+        session: {
+          _tag: "Importable",
+          thread,
+          worktree: folder.worktree,
+          source: {
+            ...identity,
+            size: endOffset,
+            tailHash,
+            syncedTitle: thread.title,
+            provider: "claudeAgent",
+            providerInstanceId,
+            providerSessionId: sessionId,
+          },
+        },
+        settled: Date.parse(thread.updatedAt) < now - ACTIVE_THREAD_MS,
+      },
+    );
   });
 
-  const appendRecords = Effect.fn("ClaudeSessionSync.appendRecords")(function* (
-    threadId: ThreadId,
-    values: ReadonlyArray<unknown>,
-    fallbackTimestamp: string,
-  ) {
-    const messages: Array<{
-      readonly key: string;
-      readonly message: AgentSessionScanner.AgentSessionThreadMessage;
-    }> = [];
-    let title: string | undefined;
+  const readMessages = (values: ReadonlyArray<unknown>, fallbackTimestamp: string) => {
+    const messages: Array<KeyedMessage> = [];
+    const titles: Array<string> = [];
+    let customTitle: string | undefined;
     let contextTokens: number | null | undefined;
     for (const value of values) {
       const origin = Option.getOrNull(decodeOrigin(value));
       const record = AgentSessionScanner.readClaudeRecord(value, fallbackTimestamp);
       if (origin === null || record === null || origin.entrypoint === "t3-code") continue;
-      title = record.title ?? title;
+      if (record.title !== undefined) titles.push(record.title);
+      customTitle = record.customTitle ?? customTitle;
       if (record.contextTokens !== undefined) contextTokens = record.contextTokens;
       if (record.message !== null && typeof origin.uuid === "string") {
-        messages.push({ key: origin.uuid, message: record.message });
+        messages.push({
+          key: origin.uuid,
+          entrypoint: origin.entrypoint,
+          message: record.message,
+        });
       }
     }
-    if (messages.length === 0 && title === undefined) return;
+    return { messages, titles, title: customTitle ?? titles.at(-1), contextTokens };
+  };
 
+  const addRecords = Effect.fn("ClaudeSessionSync.addRecords")(function* (
+    threadId: ThreadId,
+    read: ReturnType<typeof readMessages>,
+    syncedTitle: string | undefined,
+    reread: boolean,
+  ) {
+    const { title, titles, contextTokens } = read;
+    if (read.messages.length === 0 && title === undefined) return syncedTitle;
     const {
       thread,
       messages: stored,
       runs,
       providerThreads,
     } = yield* orchestrator.getThreadRecords(threadId, ["messages", "runs", "providerThreads"]);
-    const storedIds = new Set<string>(stored.map((message) => message.id));
-    const added = messages.filter(({ key }) => !storedIds.has(`${threadId}:${key}`));
+    const startedHere = !threadId.startsWith("import:");
+    const createdAtMs = DateTime.toEpochMillis(thread.createdAt);
+    // Own turns already stored
+    const messages = startedHere
+      ? read.messages.filter(
+          ({ entrypoint, message }) =>
+            entrypoint === "cli" && Date.parse(message.createdAt) > createdAtMs,
+        )
+      : read.messages;
+    const storedIds = new Set<string>(stored.map(({ id }) => id));
+    let added = messages.filter(({ key }) => !storedIds.has(`${threadId}:${key}`));
+    if (reread) {
+      const unmatched = new Map<string, number>();
+      for (const { role, text, createdAt } of stored) {
+        const key = messageKey(role, text, DateTime.toEpochMillis(createdAt));
+        unmatched.set(key, (unmatched.get(key) ?? 0) + 1);
+      }
+      let lastMatch = -1;
+      const missing = messages.map(({ key, message }, index) => {
+        const contentKey = messageKey(message.role, message.text, Date.parse(message.createdAt));
+        const left = unmatched.get(contentKey) ?? 0;
+        if (left > 0) unmatched.set(contentKey, left - 1);
+        const isStored = left > 0 || storedIds.has(`${threadId}:${key}`);
+        if (isStored) lastMatch = index;
+        return !isStored;
+      });
+      const newestMs = Math.max(
+        0,
+        ...(lastMatch === -1 && !startedHere
+          ? stored.map(({ createdAt }) => DateTime.toEpochMillis(createdAt))
+          : []),
+      );
+      // Older gaps stay out
+      added = messages.filter(
+        ({ message }, index) =>
+          missing[index] && index > lastMatch && Date.parse(message.createdAt) > newestMs,
+      );
+    }
     const now = yield* DateTime.now;
     const events: Array<OrchestrationV2DomainEvent> = [];
 
     const firstPrompt = stored.find((message) => message.role === "user")?.text ?? "";
     const followsTranscript =
-      thread.title === syncedTitles.get(threadId) ||
-      thread.title === AgentSessionScanner.deriveClaudeTitle(firstPrompt);
+      !startedHere &&
+      (thread.title === syncedTitle ||
+        thread.title === AgentSessionScanner.deriveClaudeTitle(firstPrompt) ||
+        (syncedTitle === undefined && titles.includes(thread.title)));
     const nextTitle = title !== undefined && followsTranscript ? title : thread.title;
-    if (nextTitle !== thread.title || nextTitle === title) syncedTitles.set(threadId, nextTitle);
+    const settledAtMs = thread.settledAt === null ? 0 : DateTime.toEpochMillis(thread.settledAt);
     const resumed =
-      thread.settledOverride === "settled" && added.some(({ message }) => message.role === "user");
+      thread.settledOverride === "settled" &&
+      added.some(
+        ({ message }) => message.role === "user" && Date.parse(message.createdAt) >= settledAtMs,
+      );
     if (resumed || nextTitle !== thread.title) {
       events.push({
         id: yield* idAllocator.allocate.event({ threadId }),
@@ -243,7 +438,53 @@ export const make = Effect.gen(function* () {
       }
     }
     if (events.length > 0) yield* eventSink.write({ events });
+    return nextTitle === title ? title : syncedTitle;
   });
+
+  // Expression matches index
+  const findOwner = (sessionId: string) =>
+    sql<{ readonly threadId: string }>`
+      SELECT thread_id AS "threadId"
+      FROM orchestration_v2_projection_provider_threads
+      WHERE driver = ${CLAUDE_DRIVER}
+        AND thread_id IS NOT NULL
+        AND (
+          CASE
+            WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
+          END
+        ) = ${sessionId}
+      ORDER BY rowid
+      LIMIT 1
+    `.pipe(NodeSqliteClient.readOnly);
+
+  const findThread = Effect.fnUntraced(function* (sessionId: string) {
+    const imported = yield* runtimes.findImported(CLAUDE_DRIVER, sessionId);
+    if (Option.isSome(imported)) return imported.value.threadId;
+    const [owner] = yield* findOwner(sessionId);
+    return owner === undefined ? undefined : ThreadId.make(owner.threadId);
+  });
+
+  const findSource = (threadId: ThreadId, filePath: string) =>
+    Effect.map(runtimes.find(threadId), (runtime) =>
+      Option.isNone(runtime)
+        ? undefined
+        : importedSources(runtime.value.runtimePayload).findLast(
+            (source) => path.basename(source.filePath) === path.basename(filePath),
+          ),
+    );
+
+  const persistRuntime = (thread: OrchestrationV2AppThread, sessionId: string, now: number) =>
+    runtimes.upsert({
+      threadId: thread.id,
+      providerName: CLAUDE_DRIVER,
+      providerInstanceId: thread.providerInstanceId,
+      adapterKey: CLAUDE_DRIVER,
+      runtimeMode: thread.runtimeMode,
+      status: "stopped",
+      lastSeenAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+      resumeCursor: { threadId: thread.id, resume: sessionId },
+      runtimePayload: {},
+    });
 
   const syncTranscript = Effect.fn("ClaudeSessionSync.syncTranscript")(function* (
     transcript: TranscriptFile,
@@ -255,50 +496,79 @@ export const make = Effect.gen(function* () {
     const sessionId = path.basename(filePath, ".jsonl");
     if (stats === null || stats.type !== "File") return;
     const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
-    const mtimeMs = identity.mtimeMs ?? now;
-    const findImport = Effect.map(runtimes.findImported(CLAUDE_DRIVER, sessionId), (runtime) => {
-      if (Option.isNone(runtime)) return undefined;
-      const { threadId, runtimePayload } = runtime.value;
-      const sources = importedSources(runtimePayload);
-      const source = sources.find((entry) => entry.filePath === filePath) ?? sources.at(-1);
-      return source === undefined ? undefined : { threadId, source };
-    });
-    const imported = yield* findImport;
-    if (imported === undefined) {
-      yield* importTranscript(transcript, mtimeMs);
+    const threadId = yield* findThread(sessionId);
+    if (threadId === undefined) {
+      yield* importTranscript(transcript, identity, now);
       return;
     }
-    const { threadId } = imported;
 
     yield* threadCommands.withLock(
       threadId,
       Effect.scoped(
         Effect.gen(function* () {
-          const source = (yield* findImport)?.source;
-          if (source === undefined || source.size === identity.size) return;
+          const source = yield* findSource(threadId, filePath);
+          if (source !== undefined && isUnchanged(source, identity)) return;
           const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
           if (thread.deletedAt !== null) {
             skipUntilMs.set(filePath, Infinity);
             return;
           }
-          const record = (size: number) =>
-            runtimes.recordImportedTranscript({
-              threadId,
-              source: { ...source, ...identity, size },
-            });
-          if (source.size > identity.size) {
-            yield* record(identity.size);
-            return;
-          }
           const file = yield* fileSystem.open(filePath, { flag: "r" });
-          const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(mtimeMs));
-          for (let offset = source.size; offset < identity.size;) {
-            const block = yield* readRecords(file, offset, APPEND_BLOCK_BYTES);
-            if (block === null) return;
-            yield* appendRecords(threadId, block.records, fallbackTimestamp);
-            yield* record(block.endOffset);
+          const fallbackTimestamp = DateTime.formatIso(
+            DateTime.makeUnsafe(identity.mtimeMs ?? now),
+          );
+          const isAppended =
+            source?.tailHash !== undefined &&
+            source.size <= identity.size &&
+            source.tailHash === (yield* readTailHash(file, source.size));
+          let syncedTitle = source?.syncedTitle;
+          const record = Effect.fnUntraced(function* (size: number) {
+            const tailHash = yield* readTailHash(file, size);
+            if (source === undefined) yield* persistRuntime(thread, sessionId, now);
+            yield* runtimes.recordImportedTranscript({
+              threadId,
+              source: {
+                provider: "claudeAgent",
+                providerInstanceId: source?.providerInstanceId ?? thread.providerInstanceId,
+                providerSessionId: sessionId,
+                ...identity,
+                size,
+                ...(tailHash === undefined ? {} : { tailHash }),
+                ...(syncedTitle === undefined ? {} : { syncedTitle }),
+              },
+            });
+          });
+          let offset = isAppended ? source.size : 0;
+          const whole = { messages: [], titles: [] } as {
+            messages: Array<KeyedMessage>;
+            titles: Array<string>;
+            title?: string | undefined;
+            contextTokens?: number | null | undefined;
+          };
+          while (offset < identity.size) {
+            const block = yield* readRecords(file, offset, BLOCK_BYTES);
+            if (block === null) break;
+            const read = readMessages(block.records, fallbackTimestamp);
             offset = block.endOffset;
+            if (isAppended) {
+              syncedTitle = yield* addRecords(threadId, read, syncedTitle, false);
+              if (offset < identity.size) yield* record(offset);
+              continue;
+            }
+            whole.messages.push(...read.messages);
+            whole.titles.push(...read.titles);
+            whole.title = read.title ?? whole.title;
+            if (read.contextTokens !== undefined) whole.contextTokens = read.contextTokens;
           }
+          if (!isAppended) {
+            syncedTitle = yield* addRecords(
+              threadId,
+              { ...whole, title: whole.title, contextTokens: whole.contextTokens },
+              syncedTitle,
+              true,
+            );
+          }
+          yield* record(offset);
         }),
       ),
     );
@@ -306,6 +576,7 @@ export const make = Effect.gen(function* () {
 
   const syncSafely = (transcript: TranscriptFile) =>
     syncTranscript(transcript).pipe(
+      oneAtATime.withPermits(1),
       Effect.catch((cause) =>
         Effect.logWarning("Could not sync a Claude Code session", {
           filePath: transcript.filePath,
@@ -325,12 +596,7 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const newestMs = Array.from(recorded.values()).reduce(
-      (newest, source) => Math.max(newest, source.mtimeMs ?? 0),
-      0,
-    );
-    const sinceMs = (newestMs || DateTime.toEpochMillis(yield* DateTime.now)) - CATCH_UP_MARGIN_MS;
-    const missed: Array<string> = [];
+    const missed: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
     for (const directory of yield* fileSystem.readDirectory(projectsDir)) {
       const names = yield* fileSystem
         .readDirectory(path.join(projectsDir, directory))
@@ -342,17 +608,20 @@ export const make = Effect.gen(function* () {
         if (stats === null) continue;
         const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
         const source = recorded.get(name);
-        if (
-          source === undefined ? (identity.mtimeMs ?? 0) >= sinceMs : source.size !== identity.size
-        )
-          missed.push(filePath);
+        if (source === undefined || !isUnchanged(source, identity)) {
+          missed.push({ filePath, mtimeMs: identity.mtimeMs ?? 0 });
+        }
       }
     }
-    return missed;
+    return missed.sort((left, right) => right.mtimeMs - left.mtimeMs);
   });
 
   const syncHome = Effect.fnUntraced(function* (home: AgentSessionScanner.ClaudeHome) {
     const projectsDir = yield* fileSystem.realPath(path.join(home.homePath, "projects"));
+    // Accounts may show again
+    skipUntilMs.clear();
+    folders.clear();
+    signedIn.clear();
     const changed = yield* Queue.unbounded<string>();
     const watching = yield* Deferred.make<void>();
     const markWatching = () => Deferred.doneUnsafe(watching, Exit.void);
@@ -367,8 +636,18 @@ export const make = Effect.gen(function* () {
       }),
     );
     const catchUp = Deferred.await(watching).pipe(
+      Effect.andThen(Effect.sleep(CATCH_UP_DELAY)),
       Effect.andThen(findMissedTranscripts(projectsDir)),
-      Effect.flatMap((filePaths) => Queue.offerAll(changed, filePaths)),
+      Effect.flatMap(
+        Effect.forEach(
+          ({ filePath }) =>
+            // Uses half a core
+            Effect.timed(syncSafely({ ...home, filePath })).pipe(
+              Effect.flatMap(([duration]) => Effect.sleep(duration)),
+            ),
+          { discard: true },
+        ),
+      ),
     );
     const consume = Effect.gen(function* () {
       const first = yield* Queue.take(changed);
@@ -382,7 +661,9 @@ export const make = Effect.gen(function* () {
   });
 
   const enabledHomes = (settings: ServerSettingsValue) =>
-    settings.syncClaudeSessions ? scanner.claudeHomes : Effect.succeed([]);
+    settings.syncClaudeSessions
+      ? Effect.map(scanner.claudeHomes, (homes) => homes.filter(({ showChats }) => showChats))
+      : Effect.succeed([]);
 
   const run = Effect.gen(function* () {
     const changes = yield* settingsService.subscribeChanges;

@@ -163,6 +163,7 @@ const CodexTurnMetadata = Schema.Struct({
 
 const TranscriptRecord = Schema.Struct({
   type: Schema.optional(Schema.String),
+  uuid: Schema.optional(Schema.String),
   // Pi entries form a tree through id/parentId; session_info entries carry its name.
   id: Schema.optional(Schema.String),
   parentId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -293,9 +294,11 @@ interface AgentSessionTranscriptMetadata {
   readonly providerInstanceId: ProviderInstanceId;
   readonly fallbackSessionId: string;
   readonly lastActiveAtMs: number;
+  readonly complete?: boolean;
 }
 
 export interface AgentSessionThreadMessage {
+  readonly key?: string;
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly createdAt: string;
@@ -315,14 +318,21 @@ export interface AgentSessionThread {
   readonly omittedMessageCount: number;
 }
 
+export interface AgentSessionWorktree {
+  readonly path: string;
+  readonly branch: string | null;
+}
+
+export interface ImportableAgentSession {
+  readonly _tag: "Importable";
+  readonly thread: AgentSessionThread;
+  readonly source: AgentSessionImportSource;
+  /** The root's linked worktree the session ran in, or null when it ran in the root. */
+  readonly worktree: AgentSessionWorktree | null;
+}
+
 export type AgentSessionRecentThread =
-  | {
-      readonly _tag: "Importable";
-      readonly thread: AgentSessionThread;
-      readonly source: AgentSessionImportSource;
-      /** The root's linked worktree the session ran in, or null when it ran in the root. */
-      readonly worktree: { readonly path: string; readonly branch: string | null } | null;
-    }
+  | ImportableAgentSession
   | { readonly _tag: "AlreadyImported"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Duplicate"; readonly source: AgentSessionImportSource }
   | { readonly _tag: "Skipped"; readonly reason: AgentSessionSkipReason };
@@ -337,14 +347,20 @@ export type AgentSessionSkipReason =
 export interface ClaudeHome {
   readonly homePath: string;
   readonly providerInstanceId: ProviderInstanceId;
-  /** False only when every account that uses the folder keeps its chats out of thread lists. */
   readonly showChats: boolean;
+  readonly accounts: ReadonlyArray<ClaudeHomeAccount>;
 }
 
-export interface LiveClaudeTranscript extends Omit<ClaudeHome, "showChats"> {
-  readonly filePath: string;
-  readonly cwd: string;
-  readonly mtimeMs: number;
+export interface ClaudeHomeAccount {
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly showChats: boolean;
+  readonly configPath: string;
+}
+
+export interface AgentSessionProjectMatch {
+  readonly projectId: ProjectId | null;
+  readonly root: string | null;
+  readonly worktree: AgentSessionWorktree | null;
 }
 
 export class AgentSessionScanner extends Context.Service<
@@ -354,10 +370,11 @@ export class AgentSessionScanner extends Context.Service<
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
-      live?: LiveClaudeTranscript,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
     readonly claudeHomes: Effect.Effect<ReadonlyArray<ClaudeHome>, AgentSessionScanError>;
-    readonly findProject: (cwd: string) => Effect.Effect<ProjectId | null, AgentSessionScanError>;
+    readonly findProject: (
+      cwd: string,
+    ) => Effect.Effect<AgentSessionProjectMatch, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
 
@@ -765,6 +782,7 @@ function parseAgentSessionRecords(
 ): AgentSessionThread | "empty" | null {
   if (input.source === "claudeAgent" && claudeFields.customTitle === CLAUDE_COMPACTION_TITLE)
     return "empty";
+  const maxMessages = input.complete === true ? Infinity : MAX_IMPORTED_MESSAGES;
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
@@ -859,7 +877,7 @@ function parseAgentSessionRecords(
     hasAssistantMessage ||= message.role === "assistant";
     conversationMessageCount += 1;
     messages.push(message);
-    if (messages.length > MAX_IMPORTED_MESSAGES) messages.shift();
+    if (messages.length > maxMessages) messages.shift();
   };
 
   const hasMatchingCodexEventInTurn = (text: string) => {
@@ -908,6 +926,7 @@ function parseAgentSessionRecords(
           role,
           text,
           createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
+          ...(input.complete === true && record.uuid ? { key: record.uuid } : {}),
           codexResponseUser: false,
         },
         titleText,
@@ -1011,6 +1030,49 @@ function parseAgentSessionRecords(
   };
 }
 
+export function createClaudeSessionReader() {
+  const records: Array<DecodedTranscriptRecord> = [];
+  const keys = new Set<string>();
+  let fields = emptyClaudeFields;
+  return {
+    push: (value: unknown) => {
+      const record = Option.getOrUndefined(decodeTranscriptValue(value));
+      if (record === undefined) return;
+      fields = foldClaudeFields(fields, record);
+      if (!shouldRetainDecodedRecord("claudeAgent", record)) return;
+      if (record.uuid !== undefined) {
+        if (keys.has(record.uuid)) return;
+        keys.add(record.uuid);
+      }
+      records.push(record);
+    },
+    finish: (input: {
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly sessionId: string;
+      readonly mtimeMs: number;
+    }): AgentSessionThread | null => {
+      const thread = parseAgentSessionRecords(
+        {
+          source: "claudeAgent",
+          providerInstanceId: input.providerInstanceId,
+          fallbackSessionId: input.sessionId,
+          lastActiveAtMs: input.mtimeMs,
+          complete: true,
+        },
+        records,
+        fields,
+        0,
+      );
+      if (thread === null || thread === "empty") return null;
+      const updatedAt = thread.messages.reduce(
+        (latest, { createdAt }) => (createdAt > latest ? createdAt : latest),
+        thread.createdAt,
+      );
+      return { ...thread, providerSessionId: input.sessionId, updatedAt };
+    },
+  };
+}
+
 export function readClaudeRecord(value: unknown, fallbackTimestamp: string) {
   const record = Option.getOrNull(decodeTranscriptValue(value));
   if (record === null || isHiddenClaudeRecord(record)) return null;
@@ -1024,6 +1086,7 @@ export function readClaudeRecord(value: unknown, fallbackTimestamp: string) {
     message,
     cwd: extractDecodedCwd(record),
     title: claudeTitle(record.customTitle) ?? claudeTitle(record.aiTitle),
+    customTitle: claudeTitle(record.customTitle),
     contextTokens: claudeContextTokens(record),
   };
 }
@@ -1237,8 +1300,9 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const homeDir = yield* HostProcess.HomeDirectory;
   // `/private/tmp` is what macOS reports for sessions started in `/tmp`.
+  const temporaryRoots = [NodeOS.tmpdir(), "/tmp", "/private/tmp"];
   const excludedProjectRoots = new Set(
-    [homeDir, NodeOS.tmpdir(), "/tmp", "/private/tmp"].map((directory) =>
+    [homeDir, ...temporaryRoots].map((directory) =>
       normalizeProjectPathForComparison(path.resolve(directory)),
     ),
   );
@@ -1589,6 +1653,29 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const readWorktreeBranch = Effect.fnUntraced(function* (resolved: string, gitDir: string) {
+    const headPath = path.join(gitDir, "HEAD");
+    const head = (yield* readGitFiles([headPath])).get(headPath) ?? "";
+    const branch = /^ref: refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(head))?.[1] ?? null;
+    // Reftable repositories keep this placeholder in HEAD, so only Git knows the branch.
+    if (branch === ".invalid") {
+      const result = yield* processRunner
+        .run({
+          command: "git",
+          args: ["-C", resolved, "symbolic-ref", "--quiet", "HEAD"],
+          timeout: GIT_FILE_READ_DEADLINE,
+          timeoutBehavior: "timedOutResult",
+          maxOutputBytes: MAX_GIT_FILE_BYTES,
+          outputMode: "truncate",
+        })
+        .pipe(Effect.option);
+      return Option.isSome(result) && result.value.code === 0
+        ? (/^refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(result.value.stdout))?.[1] ?? null)
+        : null;
+    }
+    return branch;
+  });
+
   const readCwd = Effect.fn("AgentSessionScanner.readCwd")(function* (
     source: AgentSessionSource,
     transcript: TranscriptCandidate,
@@ -1744,14 +1831,8 @@ export const make = Effect.gen(function* () {
     source: AgentSessionSource,
     decompressionBudget: { bytesRemaining: number },
     prefix?: { readonly endByteOffset: number; readonly historyBytes: number },
-    live = false,
   ) {
-    const isUnchanged = (current: TranscriptIdentity) =>
-      live
-        ? current.size >= expected.size &&
-          current.device === expected.device &&
-          current.inode === expected.inode
-        : sameTranscriptIdentity(expected, current);
+    const isUnchanged = (current: TranscriptIdentity) => sameTranscriptIdentity(expected, current);
     const compressed = isCompressedTranscript(filePath);
     const readToEnd = compressed && prefix === undefined;
     const readBytes =
@@ -1778,7 +1859,6 @@ export const make = Effect.gen(function* () {
             let historyBytes = prefix?.historyBytes ?? 0;
             let recordBytes = 0;
             let bytesRead = 0;
-            let endByteOffset = 0;
             const reserve = (bytes: number) => {
               recordBytes += bytes;
               if (historyBytes + recordBytes > MAX_IMPORT_HISTORY_BYTES) {
@@ -1842,8 +1922,6 @@ export const make = Effect.gen(function* () {
                 return null;
               }
 
-              const lastNewline = next.value.lastIndexOf(10);
-              if (lastNewline !== -1) endByteOffset = bytesRead + lastNewline + 1;
               bytesRead += next.value.byteLength;
               if (compressed) decompressionBudget.bytesRemaining -= next.value.byteLength;
               const withinBudget = yield* Effect.try({
@@ -1872,7 +1950,6 @@ export const make = Effect.gen(function* () {
 
             if (
               recordStarted &&
-              !live &&
               !(yield* Effect.try({
                 try: finishRecord,
                 catch: (cause) => new TranscriptParseError({ filePath, cause }),
@@ -1886,7 +1963,6 @@ export const make = Effect.gen(function* () {
                   cwd,
                   claudeFields,
                   historyBytes,
-                  endByteOffset,
                 }
               : null;
           }),
@@ -2380,7 +2456,7 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      // The first account of a folder owns it, so one that shows its chats goes before one that hides them.
+      // First account owns folder
       instances.sort((left, right) => {
         const hidden = (config: ProviderInstanceConfig) =>
           providerInstanceShowsChats(config) ? 0 : 1;
@@ -2389,7 +2465,7 @@ export const make = Effect.gen(function* () {
         return hidden(left.config) - hidden(right.config) || leftDefault - rightDefault;
       });
       const homes: Array<ClaudeHome> = [];
-      const seenHomes = new Set<string>();
+      const accountsByHome = new Map<string, Array<ClaudeHomeAccount>>();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
@@ -2399,6 +2475,8 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
+        // Default login sits beside
+        let accountInHomeFolder = false;
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -2418,6 +2496,8 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
+          accountInHomeFolder =
+            !config.value.homePath.trim() && !environmentHome("CLAUDE_CONFIG_DIR")?.trim();
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
@@ -2434,14 +2514,23 @@ export const make = Effect.gen(function* () {
           homePath = layout.sharedHomePath;
         }
 
-        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
-        seenHomes.add(homeKey);
-        homes.push({
-          homePath,
+        const showChats = providerInstanceShowsChats(instance);
+        const account = {
           providerInstanceId: instanceId,
-          showChats: providerInstanceShowsChats(instance),
-        });
+          showChats,
+          configPath: accountInHomeFolder
+            ? path.join(homeDir, ".claude.json")
+            : path.join(homePath, ".claude.json"),
+        };
+        const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+        const accounts = accountsByHome.get(homeKey);
+        if (accounts !== undefined) {
+          accounts.push(account);
+          continue;
+        }
+        const homeAccounts = [account];
+        accountsByHome.set(homeKey, homeAccounts);
+        homes.push({ homePath, providerInstanceId: instanceId, showChats, accounts: homeAccounts });
       }
 
       bySource.set(source, homes);
@@ -2653,7 +2742,6 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
-    live?: LiveClaudeTranscript,
   ) {
     const { roots: explicitRoots } = yield* listProjects();
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
@@ -2671,19 +2759,7 @@ export const make = Effect.gen(function* () {
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
     const cached = cachedCandidates;
     let candidates: RawCandidate[];
-    if (live !== undefined) {
-      candidates = [
-        {
-          cwd: live.cwd,
-          source: "claudeAgent",
-          providerInstanceId: live.providerInstanceId,
-          homePath: live.homePath,
-          threadCount: 1,
-          lastActiveAtMs: live.mtimeMs,
-          transcripts: [{ filePath: live.filePath, mtimeMs: live.mtimeMs }],
-        },
-      ];
-    } else if (cached === null || cached.metadataTruncated) {
+    if (cached === null || cached.metadataTruncated) {
       cachedCandidates = yield* collectCandidates();
       candidates = cachedCandidates.candidates;
     } else {
@@ -2716,7 +2792,7 @@ export const make = Effect.gen(function* () {
       }
       return directoryProjects.get(resolved)?.key === rootIdentity;
     });
-    const worktreesByDirectory = new Map<string, { path: string; branch: string | null } | null>();
+    const worktreesByDirectory = new Map<string, AgentSessionWorktree | null>();
     const rootWorktree = Effect.fn("AgentSessionScanner.rootWorktree")(function* (
       resolved: string,
     ) {
@@ -2726,29 +2802,9 @@ export const make = Effect.gen(function* () {
         (yield* directoryIdentity(resolved)) === rootIdentity
           ? null
           : (directoryProjects.get(resolved)?.worktreeGitDir ?? null);
-      let worktree: { path: string; branch: string | null } | null = null;
+      let worktree: AgentSessionWorktree | null = null;
       if (gitDir !== null) {
-        const headPath = path.join(gitDir, "HEAD");
-        const head = (yield* readGitFiles([headPath])).get(headPath) ?? "";
-        let branch = /^ref: refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(head))?.[1] ?? null;
-        // Reftable repositories keep this placeholder in HEAD, so only Git knows the branch.
-        if (branch === ".invalid") {
-          const result = yield* processRunner
-            .run({
-              command: "git",
-              args: ["-C", resolved, "symbolic-ref", "--quiet", "HEAD"],
-              timeout: GIT_FILE_READ_DEADLINE,
-              timeoutBehavior: "timedOutResult",
-              maxOutputBytes: MAX_GIT_FILE_BYTES,
-              outputMode: "truncate",
-            })
-            .pipe(Effect.option);
-          branch =
-            Option.isSome(result) && result.value.code === 0
-              ? (/^refs\/heads\/(.+)$/.exec(trimAsciiWhitespace(result.value.stdout))?.[1] ?? null)
-              : null;
-        }
-        worktree = { path: resolved, branch };
+        worktree = { path: resolved, branch: yield* readWorktreeBranch(resolved, gitDir) };
       }
       worktreesByDirectory.set(resolved, worktree);
       return worktree;
@@ -2923,8 +2979,6 @@ export const make = Effect.gen(function* () {
             identity,
             candidate.source,
             decompressionBudget,
-            undefined,
-            live !== undefined,
           );
           if (snapshot === "limit") {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
@@ -3006,7 +3060,6 @@ export const make = Effect.gen(function* () {
 
           const source: AgentSessionImportSource = {
             ...identity,
-            ...(live === undefined ? {} : { size: snapshot.endByteOffset }),
             provider: parsedThread.source,
             providerInstanceId: parsedThread.providerInstanceId,
             providerSessionId: parsedThread.providerSessionId,
@@ -3033,8 +3086,7 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-    live,
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, live));
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
   const claudeHomes = resolveHomes().pipe(Effect.map((homes) => homes.get("claudeAgent") ?? []));
 
@@ -3047,9 +3099,25 @@ export const make = Effect.gen(function* () {
       projectIds.set(yield* directoryIdentity(root), project.id);
     }
     const direct = projectIds.get(yield* directoryIdentity(directory));
-    if (direct !== undefined) return direct;
-    const owner = (yield* resolveDirectoryProjects([directory], roots)).get(directory);
-    return (owner && projectIds.get(owner.key)) ?? null;
+    if (direct !== undefined) return { projectId: direct, root: null, worktree: null };
+    const owner = (yield* resolveDirectoryProjects([directory], roots)).get(directory) ?? null;
+    if (owner === null) return { projectId: null, root: null, worktree: null };
+    const isTemporary = temporaryRoots.some((root) =>
+      normalizeForWorktreeMatch(owner.path, foldWorktreeCase).startsWith(
+        normalizeForWorktreeMatch(root, foldWorktreeCase),
+      ),
+    );
+    return {
+      projectId: projectIds.get(owner.key) ?? null,
+      root: isTemporary ? null : owner.path,
+      worktree:
+        owner.worktreeGitDir === null
+          ? null
+          : {
+              path: directory,
+              branch: yield* readWorktreeBranch(directory, owner.worktreeGitDir),
+            },
+    };
   });
 
   return AgentSessionScanner.of({ scan, recentThreads, claudeHomes, findProject });
