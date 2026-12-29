@@ -3027,6 +3027,84 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
+  it.effect("offers agents no account with hidden chats, and delegates to one only by name", () =>
+    Effect.gen(function* () {
+      const seat = ProviderInstanceId.make("claude_teams");
+      const driver = ProviderDriverKind.make("claudeAgent");
+      const dispatched: Array<OrchestrationV2ServerCommand> = [];
+      const task = makeSubagent({
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        providerInstanceId: seat,
+        childThreadId,
+        prompt: "Summarize the diff.",
+        model: "claude-opus-5",
+        status: "running",
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const { providers } = yield* service.capabilities(scope);
+        assert.deepEqual(
+          providers.map((provider) => provider.providerInstanceId),
+          [codexInstanceId],
+        );
+        const delegate = (
+          target: {
+            readonly driverKind?: ProviderDriverKind;
+            readonly providerInstanceId?: ProviderInstanceId;
+          },
+          clientRequestId: string,
+        ) =>
+          service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target,
+            mode: "async",
+            clientRequestId,
+          });
+        const refused = yield* Effect.flip(delegate({ driverKind: driver }, "delegate-hidden-1"));
+        assert.include(refused.message, "has its chats hidden");
+        assert.lengthOf(dispatched, 0);
+        yield* delegate({ providerInstanceId: seat }, "delegate-hidden-2");
+        assert.lengthOf(dispatched, 1);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            settings: { providerInstances: { [seat]: { driver, showChats: false } } },
+            providers: [
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              providerSnapshot({ instanceId: seat, driver, model: "claude-opus-5" }),
+            ],
+            adapterInstanceIds: [codexInstanceId, seat],
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                hasReceipt: () => Effect.succeed(false),
+                getThreadRecords: (threadId) =>
+                  Effect.succeed(
+                    threadId === parentThreadId
+                      ? parentProjection(dispatched.length > 0 ? [task] : [])
+                      : childProjection,
+                  ),
+                isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                assertProviderInstanceEnabled: () => Effect.void,
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    dispatched.push(command);
+                    return { sequence: 1, storedEvents: [subagentUpdatedEvent(1, task)] };
+                  }),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("driver-only delegation skips an instance the project turned off", () =>
     Effect.gen(function* () {
       const altInstanceId = ProviderInstanceId.make("codex-alt");

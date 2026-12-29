@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
@@ -6,9 +7,12 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  providerInstanceEntriesFor,
   resolveDefaultProviderModelSelection,
+  resolveProjectDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
+  resolveSelectableProviderInstanceEntry,
 } from "./providerInstances";
 
 function provider(input: {
@@ -206,6 +210,38 @@ describe("resolveSelectableProviderInstance", () => {
     ];
 
     expect(resolveSelectableProviderInstance(providers, undefined)).toBeUndefined();
+  });
+});
+
+describe("an account with hidden chats", () => {
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const seat = ProviderInstanceId.make("claude_teams");
+  const own = ProviderInstanceId.make("claude_personal");
+  const models = [model("claude-opus-5")];
+  const settings = (showChats?: boolean) => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      [seat]: { driver, ...(showChats === undefined ? {} : { showChats }) },
+      [own]: { driver },
+    },
+  });
+  const providers = [
+    provider({ provider: driver, instanceId: seat, models }),
+    provider({ provider: driver, instanceId: own, models }),
+  ];
+
+  it("is no new chat's default, even as the only account", () => {
+    const pick = (list: ServerProvider[], showChats?: boolean) =>
+      resolveProjectDefaultProviderModelSelection(list, settings(showChats), null)?.instanceId;
+    expect(pick(providers)).toBe(seat);
+    expect(pick(providers, true)).toBe(seat);
+    expect(pick(providers, false)).toBe(own);
+    expect(pick([providers[0]!], false)).toBeUndefined();
+  });
+
+  it("stays usable when it is asked for", () => {
+    const entries = providerInstanceEntriesFor(providers, settings(false), null);
+    expect(resolveSelectableProviderInstanceEntry(entries, seat)?.instanceId).toBe(seat);
   });
 });
 

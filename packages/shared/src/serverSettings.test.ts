@@ -60,6 +60,18 @@ describe("fallbackTextGenerationModelSelection", () => {
       ),
     ).toEqual({ instanceId: "opencode", model: "opencode/big-pickle" });
   });
+  it("never falls back to an account with hidden chats", () => {
+    const seat = ProviderInstanceId.make("claude_teams");
+    const own = ProviderInstanceId.make("claude_personal");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const pick = (showChats: boolean) =>
+      fallbackTextGenerationModelSelection(
+        { [seat]: { driver, showChats }, [own]: { driver } },
+        (instanceId) => instanceId === seat || instanceId === own,
+      )?.instanceId;
+    expect(pick(true)).toBe(seat);
+    expect(pick(false)).toBe(own);
+  });
   it("replaces the sidebar row layout whole, so an empty one restores the stock layout", () => {
     const custom = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       defaultSidebarRowLayout: { top: ["title"], keep: ["middle"] },

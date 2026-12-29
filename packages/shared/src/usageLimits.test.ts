@@ -108,6 +108,20 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  it("does not switch to an account with hidden chats when a limit is spent", () => {
+    const resolve = (showChats: boolean) =>
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [fallback.instanceId]: { driver: available.driver, enabled: true, showChats },
+          },
+        },
+      }).selection;
+    expect(resolve(true)).toEqual(fallback);
+    expect(resolve(false)).toEqual(selection);
+  });
   const monthlySpend = {
     id: "monthly_spend",
     kind: "monthly",

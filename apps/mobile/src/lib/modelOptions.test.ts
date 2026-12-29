@@ -12,6 +12,7 @@ import {
   groupByProvider,
   isModelSelectionUnavailable,
   resolveDefaultableModelSelection,
+  automaticModelOptions,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
   type ModelOption,
@@ -382,6 +383,24 @@ describe("synchronized mobile model visibility", () => {
       models,
     })),
   } as unknown as ServerConfig;
+
+  it("starts a new task on no account with hidden chats", () => {
+    const hidden = {
+      ...config,
+      settings: {
+        ...config.settings,
+        providerInstances: {
+          ...config.settings.providerInstances,
+          [provider]: { driver: ProviderDriverKind.make("codex"), showChats: false },
+        },
+      },
+    };
+    const options = buildModelOptions(hidden, null, undefined, null);
+    expect(options.some((option) => option.providerKey === provider)).toBe(true);
+    expect(
+      new Set(automaticModelOptions(hidden, options).map((option) => option.providerKey)),
+    ).toEqual(new Set([other]));
+  });
 
   it("applies server visibility and ordering independently to each provider instance", () => {
     const options = buildModelOptions(config, null, undefined, null);

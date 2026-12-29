@@ -51,6 +51,24 @@ describe("scheduledTaskDefaultModel", () => {
     expect(scheduledTaskDefaultModel(overridden, { id: projectId })).toEqual(projectSelection);
   });
 
+  it("starts no task on an account with hidden chats unless it is the default", () => {
+    const source = (defaultModelSelection: object | null) =>
+      ({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          defaultModelSelection,
+          providerInstances: { [claude]: { driver: "claudeAgent", showChats: false } },
+        },
+        providers: [
+          provider(claude, [{ slug: "opus", isDefault: true }]),
+          provider(codex, [{ slug: "listed" }]),
+        ],
+      }) as unknown as ServerConfig;
+    const seat = { instanceId: claude, model: "opus" };
+    expect(scheduledTaskDefaultModel(source(null), null)?.instanceId).toBe(codex);
+    expect(scheduledTaskDefaultModel(source(seat), null)).toEqual(seat);
+  });
+
   it("keeps a default model saved as the alias of the provider's default", () => {
     const antigravity = ProviderInstanceId.make("antigravity");
     const saved = { instanceId: antigravity, model: ANTIGRAVITY_DEFAULT_MODEL };

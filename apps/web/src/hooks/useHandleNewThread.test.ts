@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -221,6 +222,7 @@ vi.mock("../composerDraftStore", () => {
     getState: () => testState.draftStore,
   });
   return {
+    automaticStickyInstance: () => "codex",
     composerDraftHasUserContent: () => false,
     markPromotedDraftThreadByRef: vi.fn(),
     useComposerDraftStore,
@@ -254,6 +256,7 @@ vi.mock("../state/entities", () => {
     defaultModelSelection: null,
   };
   return {
+    readHiddenChatInstances: () => ["claude_teams"],
     readProjects: () => [project],
     readThreadShell: () => null,
     readThreadShells: () => [],
@@ -283,6 +286,7 @@ import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
 } from "../components/chat/preparingComposerImages";
+import { carriedModelSelection } from "../lib/chatThreadActions";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -366,6 +370,9 @@ describe("useNewThreadHandler", () => {
         "draft-delayed",
         "Review this issue",
       );
+      expect(testState.draftStore.applyStickyState).toHaveBeenCalledWith("draft-delayed", [
+        "claude_teams",
+      ]);
     } finally {
       cancelPreparingComposerImages(draftId);
     }
@@ -452,5 +459,14 @@ describe("default project selection", () => {
         "last-used:project",
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
+  });
+});
+
+describe("carriedModelSelection", () => {
+  it("does not carry a hidden account from the open chat into a new one", () => {
+    const seat = ProviderInstanceId.make("claude_teams");
+    const selection = { instanceId: seat, model: "claude-opus-5" };
+    expect(carriedModelSelection(selection, [])).toBe(selection);
+    expect(carriedModelSelection(selection, [seat])).toBeNull();
   });
 });

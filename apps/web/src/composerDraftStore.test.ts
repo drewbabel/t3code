@@ -1992,6 +1992,9 @@ describe("composerDraftStore sticky composer settings", () => {
       },
       activeProvider: "claudeAgent",
     });
+
+    store.applyStickyState(threadRef, [ProviderInstanceId.make("claudeAgent")]);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.activeProvider).toBeNull();
   });
 });
 
