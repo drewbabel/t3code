@@ -1050,14 +1050,13 @@ export function shouldCreateNewThreadInCurrentProject(
 }
 
 /**
- * A sidebar filtered to one project already says where the next thread belongs,
+ * An environment filter that leaves one project visible leaves nothing to pick,
  * so New skips the picker there. A project grouped across environments keeps the
  * viewed thread's environment when that thread belongs to the group.
  */
 export function resolveScopedNewThreadProjectRef<
   TRef extends { readonly environmentId: string; readonly projectId: string },
 >(input: {
-  shiftKey: boolean;
   scopedProjectGroups: readonly {
     readonly environmentId: string;
     readonly id: string;
@@ -1066,7 +1065,7 @@ export function resolveScopedNewThreadProjectRef<
   viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
 }): TRef | null {
   const [group, ...otherGroups] = input.scopedProjectGroups;
-  if (input.shiftKey || !group || otherGroups.length > 0) return null;
+  if (!group || otherGroups.length > 0) return null;
   const memberAt = (environmentId: string, projectId: string) =>
     group.memberProjectRefs.find(
       (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
