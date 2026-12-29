@@ -218,8 +218,11 @@ def prepare(folder):
 def check(folder, tag, env, tools):
     command = [*tools, "node", "scripts/check-changed.ts", nearest_base(folder, tag), "--compact"]
     command += ["--concurrency", "2", "--timeout", "3600"]
-    with tempfile.TemporaryDirectory(prefix="home-", dir=BASE, ignore_cleanup_errors=True) as home:
-        logged("checks", command, folder, {**env, "HOME": home})
+    with tempfile.TemporaryDirectory(prefix="home-", dir=BASE, ignore_cleanup_errors=True) as spot:
+        room = {"HOME": f"{os.path.realpath(spot)}/home", "TMPDIR": f"{os.path.realpath(spot)}/tmp"}
+        for path in room.values():
+            os.mkdir(path)
+        logged("checks", command, folder, {**env, **room})
 
 
 def requirement(app):
@@ -453,8 +456,12 @@ def update(rebuild, only_look):
         return
     os.nice(15)
     place, record = build(merge(tag), tag)
-    take_into_branch(record["commit"])
     write_json(f"{place}/release.json", record)
+    try:
+        take_into_branch(record["commit"])
+    except BaseException:
+        os.remove(f"{place}/release.json")
+        raise
     print(f"built and checked. Install it from Terminal with: {os.path.abspath(__file__)} --install")
 
 
@@ -566,6 +573,23 @@ def settle_interrupted():
         os.rename(path, f"{os.path.dirname(path)}/{'saved' if done else 'not-installed'}.json")
 
 
+def settle_undo():
+    finished = []
+    for path in glob.glob(f"{BASE}/saved/*/undoing.json"):
+        place = os.path.dirname(path)
+        marks = read_json(path)["folders"]
+        done = [os.path.exists(live) and os.stat(live).st_ino == number for live, number in marks]
+        if os.path.exists(f"{place}/saved.json"):
+            if any(done) and not all(done):
+                continue
+            if all(done):
+                os.rename(f"{place}/saved.json", f"{place}/undone.json")
+        os.remove(path)
+        if os.path.exists(f"{place}/undone.json"):
+            finished.append(place)
+    return finished
+
+
 def room_for(size):
     free = shutil.disk_usage(HOME).free
     if free < size:
@@ -602,6 +626,7 @@ def save_data(place):
 
 def install(only_look):
     settle_interrupted()
+    settle_undo()
     if glob.glob(f"{BASE}/saved/*/undoing.json"):
         raise Stop("the last undo was cut short; finish it with --undo first")
     releases = newest("releases", "release.json")
@@ -686,6 +711,9 @@ def report(started, advice):
 
 def undo(only_look):
     settle_interrupted()
+    if finished := settle_undo():
+        print(f"the last undo was complete already; what it replaced is in {finished[0]}")
+        return
     kept = newest("saved", "saved.json")
     if not kept:
         raise Stop(f"there is nothing to undo in {BASE}/saved")
@@ -757,7 +785,7 @@ def put_back(place):
             bring_the_rest(data, f"{aside}/userdata")
         os.sync()
         must_be_closed()
-        write_json(f"{place}/undoing.json", {"replaced": aside})
+        write_json(f"{place}/undoing.json", {"folders": [[path, os.stat(other).st_ino] for path, other in pairs]})
         for path, other in pairs:
             must_not_run()
             swap(path, other)
