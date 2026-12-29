@@ -762,7 +762,10 @@ interface ComposerDraftStoreState {
   ) => void;
   /** Lets the thread's model show again once the server accepted this exact pick. */
   releaseModelSelection: (threadRef: ScopedThreadRef, modelSelection: ModelSelection) => void;
-  applyStickyState: (threadRef: ComposerThreadTarget) => void;
+  applyStickyState: (
+    threadRef: ComposerThreadTarget,
+    hiddenInstanceIds?: ReadonlyArray<ProviderInstanceId>,
+  ) => void;
   setProviderModelOptions: (
     threadRef: ComposerThreadTarget,
     provider: ProviderDriverKind,
@@ -3528,14 +3531,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             };
           });
         },
-        applyStickyState: (threadRef) => {
+        applyStickyState: (threadRef, hiddenInstanceIds = []) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
           }
           set((state) => {
             const stickyMap = state.stickyModelSelectionByProvider;
-            const stickyActiveProvider = state.stickyActiveProvider;
+            const stickyActiveProvider = automaticStickyInstance(state, hiddenInstanceIds);
             const existing = state.draftsByThreadKey[threadKey];
             const base = existing ?? createEmptyThreadDraft();
             const nextMap = compactModelSelectionByProvider(stickyMap);
@@ -5288,6 +5291,14 @@ export function usePromotingDraftThreadKeys(): ReadonlyArray<string> {
       ),
     ),
   );
+}
+
+export function automaticStickyInstance(
+  state: Pick<ComposerDraftStoreState, "stickyActiveProvider">,
+  hiddenInstanceIds: ReadonlyArray<ProviderInstanceId>,
+): ProviderInstanceId | null {
+  const sticky = state.stickyActiveProvider;
+  return sticky !== null && hiddenInstanceIds.includes(sticky) ? null : sticky;
 }
 
 export function markPromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {

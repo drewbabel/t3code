@@ -1,3 +1,4 @@
+import { providerInstanceShowsChats } from "@t3tools/contracts/providerInstance";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -179,11 +180,12 @@ export function resolveNewThreadModelSelection(input: {
     !isProviderAvailable(fallback) ||
     exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
     (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
+      (!providerInstanceShowsChats(input.settings.providerInstances[fallback.instanceId]) ||
+        !resolveProjectProviderInstanceEnabled(
+          input.settings,
+          input.projectId ?? null,
+          fallback.instanceId,
+        )))
   )
     return unchanged;
   return {

@@ -10,6 +10,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
+  automaticStickyInstance,
   composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
   type DraftId,
@@ -30,6 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
+  readHiddenChatInstances,
   readProjects,
   readThreadShell,
   readThreadShells,
@@ -40,6 +42,7 @@ import {
   draftModelSelectionApplies,
   hasExplicitComposerModelSelection,
   resolveNewDraftStartFromOrigin,
+  carriedModelSelection,
   resolveNewThreadModelSelectionOverride,
   threadHasStarted,
 } from "../lib/chatThreadActions";
@@ -171,7 +174,11 @@ export function createNewThreadHandler(router: AnyRouter) {
     const composerModelSelection = composerActiveProvider
       ? (carrySourceComposer?.modelSelectionByProvider[composerActiveProvider] ?? null)
       : null;
-    const carryModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
+    const hiddenInstanceIds = readHiddenChatInstances(projectRef.environmentId);
+    const carryModelSelection = carriedModelSelection(
+      composerModelSelection ?? carrySourceShell?.modelSelection ?? null,
+      hiddenInstanceIds,
+    );
     const carryInteractionMode =
       carrySourceComposer?.interactionMode ??
       carrySourceShell?.interactionMode ??
@@ -191,7 +198,8 @@ export function createNewThreadHandler(router: AnyRouter) {
     const fallbackResolution = resolveNewThreadModelSelection({
       defaultSelection:
         configuredDefaultModelSelection ??
-        (carryModelSelection || useComposerDraftStore.getState().stickyActiveProvider !== null
+        (carryModelSelection ||
+        automaticStickyInstance(useComposerDraftStore.getState(), hiddenInstanceIds) !== null
           ? null
           : resolveProjectDefaultProviderModelSelection(
               environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
@@ -339,7 +347,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           !isDraftAlreadyOpen ||
           !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
         ) {
-          applyStickyState(emptyStoredDraftThread.draftId);
+          applyStickyState(emptyStoredDraftThread.draftId, hiddenInstanceIds);
           const modelSelectionOverride = resolveModelSelectionOverride(
             emptyStoredDraftThread.draftId,
           );
@@ -439,7 +447,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
       });
-      applyStickyState(draftId);
+      applyStickyState(draftId, hiddenInstanceIds);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });

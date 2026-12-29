@@ -4,7 +4,10 @@ import {
   type ManagedPolicySummary,
 } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  isProviderDriverKind,
+  providerInstanceShowsChats,
+} from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 import { readCustomModelEntries } from "./model.ts";
@@ -67,7 +70,12 @@ export function firstListedModel(
 ): ModelSelection | null {
   const { settings, providers } = source;
   const listed = providers
-    .filter((provider) => isProviderRunnable(source, projectId, provider))
+    .filter(
+      (provider) =>
+        isProviderRunnable(source, projectId, provider) &&
+        (provider.instanceId === preferred ||
+          providerInstanceShowsChats(settings.providerInstances[provider.instanceId])),
+    )
     .flatMap((provider) => {
       const preferences = settings.providerModelPreferences?.[provider.instanceId];
       const hidden = new Set(preferences?.hiddenModels ?? []);

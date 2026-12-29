@@ -72,7 +72,10 @@ import {
   type OrchestratorMcpThreadWaitResult,
   orchestratorMcpQueueSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  providerInstanceShowsChats,
+} from "@t3tools/contracts/providerInstance";
 import {
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -2323,6 +2326,9 @@ const make = Effect.gen(function* () {
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
       const candidates = input.providers.filter(
         (provider) =>
           provider.driver === requestedDriver &&
@@ -2342,7 +2348,12 @@ const make = Effect.gen(function* () {
       );
       const orderedCandidates = [
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
-        ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
+        ...healthyCandidates.filter(
+          (candidate) =>
+            candidate !== inheritedCandidate &&
+            (input.skipProjectEnablementFilter === true ||
+              providerInstanceShowsChats(settings.providerInstances[candidate.instanceId])),
+        ),
       ];
       for (const candidate of orderedCandidates) {
         const enabledForProject =
@@ -2361,7 +2372,9 @@ const make = Effect.gen(function* () {
           "provider_unavailable",
           healthyCandidates.length === 0
             ? `No available V2 provider instance for driver ${requestedDriver}.`
-            : `No instance of driver ${requestedDriver} is enabled for this project.`,
+            : orderedCandidates.length === 0
+              ? `Every instance of driver ${requestedDriver} has its chats hidden. Pass providerInstanceId to use one.`
+              : `No instance of driver ${requestedDriver} is enabled for this project.`,
         );
       }
     }
@@ -3619,6 +3632,9 @@ const make = Effect.gen(function* () {
         settings,
         parent?.thread.projectId ?? null,
       ).settings;
+      const isOfferedToCaller = ({ instanceId }: ServerProvider) =>
+        instanceId === inherited?.instanceId ||
+        providerInstanceShowsChats(settings.providerInstances[instanceId]);
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
@@ -3636,7 +3652,7 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
+        providers: providers.filter(isOfferedToCaller).map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
             enabledForCaller(provider) ? provider : { ...provider, enabled: false },

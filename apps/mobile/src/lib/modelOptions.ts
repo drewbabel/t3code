@@ -9,7 +9,10 @@ import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  isProviderDriverKind,
+  providerInstanceShowsChats,
+} from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
@@ -290,6 +293,20 @@ export function resolveDefaultableModelSelection(
   return provider?.driver !== "antigravity" && model?.isLegacy === true ? null : usable;
 }
 
+export function automaticModelOptions(
+  config: T3ServerConfig | null | undefined,
+  options: ReadonlyArray<ModelOption>,
+): ReadonlyArray<ModelOption> {
+  return options.filter((option) => picksAutomatically(config, option.selection));
+}
+
+export function picksAutomatically(
+  config: T3ServerConfig | null | undefined,
+  selection: ModelSelection,
+): boolean {
+  return providerInstanceShowsChats(config?.settings?.providerInstances[selection.instanceId]);
+}
+
 export function resolveNewTaskModelSelection(input: {
   readonly draftSelection: ModelSelection | null;
   readonly projectDefaultSelection: ModelSelection | null;
@@ -318,7 +335,10 @@ export function resolveThreadModelSelection(
       draftSelection: null,
       projectDefaultSelection: null,
       stickySelection: null,
-      modelOptions: buildModelOptions(config, null, undefined, thread.projectId),
+      modelOptions: automaticModelOptions(
+        config,
+        buildModelOptions(config, null, undefined, thread.projectId),
+      ),
     }),
   );
 }

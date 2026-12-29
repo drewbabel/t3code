@@ -33,6 +33,8 @@ import {
   buildModelOptions,
   groupByProvider,
   resolveDefaultableModelSelection,
+  automaticModelOptions,
+  picksAutomatically,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
   serverConfigForCwd,
@@ -478,7 +480,10 @@ export function NewTaskFlowProvider(
   );
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
-    storedStickyModelSelection,
+    storedStickyModelSelection &&
+      picksAutomatically(selectedEnvironmentServerConfig, storedStickyModelSelection)
+      ? storedStickyModelSelection
+      : null,
     selectedProject?.id ?? null,
   );
   const modelOptions = buildModelOptions(
@@ -492,7 +497,7 @@ export function NewTaskFlowProvider(
     draftSelection: draftModelSelection,
     projectDefaultSelection: projectDefaultModelSelection,
     stickySelection: stickyModelSelection,
-    modelOptions,
+    modelOptions: automaticModelOptions(selectedEnvironmentServerConfig, modelOptions),
   });
   const selectedModel = resolveNewThreadModelSelection({
     defaultSelection: selectedDefaultModel,

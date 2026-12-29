@@ -6,6 +6,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
   type ProviderDriverKind,
+  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,
@@ -43,6 +44,7 @@ export interface ProviderInstanceEntry {
   readonly status: ServerProviderState;
   readonly isDefault: boolean;
   readonly isAvailable: boolean;
+  readonly picksAutomatically: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
@@ -96,6 +98,7 @@ export function deriveProviderInstanceEntries(
       status: snapshot.status,
       isDefault,
       isAvailable: snapshot.availability !== "unavailable",
+      picksAutomatically: true,
       snapshot,
       models: snapshot.models,
     } satisfies ProviderInstanceEntry;
@@ -140,8 +143,13 @@ export function applyProviderInstanceSettings(
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
     const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
+    const picksAutomatically = providerInstanceShowsChats(
+      settings.providerInstances[entry.instanceId],
+    );
     return applyProviderInstanceBranding(
-      enabled === entry.enabled ? entry : { ...entry, enabled },
+      enabled === entry.enabled && picksAutomatically === entry.picksAutomatically
+        ? entry
+        : { ...entry, enabled, picksAutomatically },
       settings,
     );
   });
@@ -243,9 +251,10 @@ export function resolveSelectableProviderInstanceEntry(
       return requested;
     }
   }
+  const automatic = entries.filter((entry) => entry.picksAutomatically);
   return (
-    entries.find(isProviderInstanceHealthy) ??
-    entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
+    automatic.find(isProviderInstanceHealthy) ??
+    automatic.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
   );
 }
 

@@ -9,6 +9,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
+  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
@@ -437,13 +438,15 @@ export function resolveAppModelSelectionState(
   };
   const provider = resolveTextGenerationProvider(
     selection.instanceId,
-    scopedEntries
-      ? providers.filter((candidate) =>
+    providers.filter(
+      (candidate) =>
+        (candidate.instanceId === selection.instanceId ||
+          providerInstanceShowsChats(settings.providerInstances[candidate.instanceId])) &&
+        (!scopedEntries ||
           scopedEntries.some(
             (scoped) => scoped.instanceId === candidate.instanceId && scoped.enabled,
-          ),
-        )
-      : providers,
+          )),
+    ),
   );
   const entry = provider && deriveProviderInstanceEntries([provider])[0];
   const selectedEntry = entry?.instanceId === selection.instanceId ? entry : undefined;

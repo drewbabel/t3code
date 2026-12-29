@@ -10,6 +10,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
+  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import {
   isProviderAvailable,
@@ -101,6 +102,7 @@ export function fallbackTextGenerationModelSelection(
     ),
   ];
   for (const [instanceId, driver] of candidates) {
+    if (!providerInstanceShowsChats(providerInstances[instanceId])) continue;
     for (const selection of selectionsFor(instanceId, driver)) {
       if (isEnabled(instanceId, driver, selection.model)) return selection;
     }

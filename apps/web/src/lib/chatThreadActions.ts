@@ -41,6 +41,13 @@ export function resolveNewDraftStartFromOrigin(input: {
   return input.envMode === "worktree" && input.newWorktreesStartFromOrigin;
 }
 
+export function carriedModelSelection(
+  selection: ModelSelection | null,
+  hiddenInstanceIds: ReadonlyArray<ModelSelection["instanceId"]>,
+): ModelSelection | null {
+  return selection && hiddenInstanceIds.includes(selection.instanceId) ? null : selection;
+}
+
 export function resolveNewThreadModelSelectionOverride(input: {
   readonly projectDefaultSelection: ModelSelection | null;
   readonly carrySelection: ModelSelection | null;
