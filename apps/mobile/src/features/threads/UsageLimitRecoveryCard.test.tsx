@@ -56,6 +56,7 @@ function failedThread(
 ): EnvironmentThreadShell {
   return {
     id: "thread-1",
+    modelSelection: { instanceId: "codex", model: "gpt-5.6-sol" },
     updatedAt: new Date(0).toISOString(),
     snoozedUntil: null,
     latestRun: { runId: "run-1", completedAt: new Date(0).toISOString() },
@@ -85,6 +86,7 @@ describe("UsageLimitRecoveryCard", () => {
         <UsageLimitRecoveryCard
           thread={failedThread(new Date(DAY_MS).toISOString())}
           environmentId={"env-1" as EnvironmentId}
+          serverConfig={null}
         />,
       ),
     );
@@ -126,6 +128,7 @@ describe("UsageLimitRecoveryCard", () => {
         <UsageLimitRecoveryCard
           thread={failedThread(resetAt, code, errorClass)}
           environmentId={"env-1" as EnvironmentId}
+          serverConfig={null}
         />,
       ),
     );

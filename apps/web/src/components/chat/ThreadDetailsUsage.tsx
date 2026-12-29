@@ -11,6 +11,7 @@ import {
   type LimitPace,
   type LimitPoolMember,
   type LimitPoolWindow,
+  otherUsageAccounts,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -25,7 +26,11 @@ import { ChevronDownIcon, TrendingUpIcon } from "lucide-react";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+import {
+  useClientSettings,
+  useEnvironmentSettings,
+  usePrimarySettings,
+} from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -108,6 +113,11 @@ export function ThreadDetailsUsage({
   const now = Date.parse(`${nowMinute}:00Z`);
   const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
   const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+  const others = otherUsageAccounts(
+    providerInstanceId,
+    providers,
+    useEnvironmentSettings(environmentId, (settings) => settings.providerInstances),
+  );
 
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
@@ -120,11 +130,23 @@ export function ThreadDetailsUsage({
       window,
       accountLabel: undefined,
       driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
+      other: undefined,
     })),
-    ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
+    ...quotas.map((quota) => ({ ...quota, driver: provider?.driver, other: undefined })),
+    ...others.flatMap((other) =>
+      other.usageLimits.windows.map((window) => ({
+        key: `${window.kind}:${window.id}`,
+        window,
+        accountLabel: undefined,
+        driver: other.driver,
+        other,
+      })),
+    ),
   ];
   const groups = Object.entries(
-    Arr.groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+    Arr.groupBy(rows, ({ driver, accountLabel, other }) =>
+      JSON.stringify([driver, accountLabel, ...(other ? [other.instanceId] : [])]),
+    ),
   ).map(([key, group]) => {
     const limits = group.map(({ key, window }) => ({
       key,
@@ -155,6 +177,7 @@ export function ThreadDetailsUsage({
     ]);
   }
   const collapsed = collapsedGroups(saved);
+  const ownCollapsed = collapsed[groups[0]?.key ?? ""];
   if (!resolved && quotas.length === 0) return null;
 
   return (
@@ -188,10 +211,11 @@ export function ThreadDetailsUsage({
           />
         ) : null}
         {groups.map(({ key, group, limits, weeklyLimits }) => {
-          const { driver, accountLabel, window: first } = group[0];
+          const { driver, accountLabel, window: first, other } = group[0];
           const pool = "members" in first ? first : null;
           const label =
-            (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
+            (driver === provider?.driver && !pool && (other ?? provider)?.displayName?.trim()) ||
+            other?.instanceId ||
             (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
           const [weekly] = weeklyLimits;
@@ -200,7 +224,8 @@ export function ThreadDetailsUsage({
           return (
             <Collapsible
               key={key}
-              open={!(collapsed[key] ?? Boolean(weekly))}
+              // Another account opens with the thread's own until it is toggled itself.
+              open={!(collapsed[key] ?? (other && ownCollapsed) ?? Boolean(weekly))}
               onOpenChange={(open) =>
                 setCollapsed((current) => ({ ...collapsedGroups(current), [key]: !open }))
               }
@@ -274,7 +299,13 @@ export function ThreadDetailsUsage({
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
-                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
+                    const props = {
+                      anchor: limitsRef,
+                      now,
+                      showUsed,
+                      accountLabel:
+                        accountLabel ?? (others.length > 0 && !pool ? label : undefined),
+                    };
                     if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }

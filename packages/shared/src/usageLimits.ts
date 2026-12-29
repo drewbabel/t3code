@@ -1081,6 +1081,58 @@ export function resetCountdown(
   return { kind: "in", ms: resetsAt - now };
 }
 
+/** The other signed-in accounts of an instance's driver that show in Usage and report limits. */
+export function otherUsageAccounts(
+  instanceId: ProviderInstanceId | null,
+  providers: readonly ServerProvider[],
+  instances: ServerSettings["providerInstances"],
+): readonly (ServerProvider & { readonly usageLimits: ServerProviderUsageLimits })[] {
+  const selected = providers.find((provider) => provider.instanceId === instanceId);
+  if (!selected) return [];
+  const resolveKey = accountKeyResolver(
+    providers.filter((provider) => provider.enabled).map(nativeReport),
+  );
+  const seen = new Set([resolveKey(nativeReport(selected))]);
+  return providersWithLimits(providers).flatMap((provider) => {
+    const { usageLimits } = provider;
+    if (
+      provider.instanceId === instanceId ||
+      provider.driver !== selected.driver ||
+      instances[provider.instanceId]?.usageAccess !== "allowed" ||
+      !usageLimits ||
+      limitsNotice(usageLimits) !== null
+    )
+      return [];
+    const key = resolveKey(nativeReport(provider));
+    if (key !== null && seen.has(key)) return [];
+    seen.add(key);
+    return [{ ...provider, usageLimits: withOrderedWindows(provider.driver, usageLimits) }];
+  });
+}
+
+/** The other account with the most weekly allowance left for a model, if one can still run it. */
+export function otherAccountWeeklyRoom(
+  instanceId: ProviderInstanceId | null,
+  model: string | null,
+  providers: readonly ServerProvider[],
+  instances: ServerSettings["providerInstances"],
+  now: number,
+): { readonly name: string; readonly left: number } | null {
+  let best: { readonly name: string; readonly left: number } | null = null;
+  for (const provider of otherUsageAccounts(instanceId, providers, instances)) {
+    if (exhaustedUsageWindow(provider, now, model)) continue;
+    const weekly = provider.usageLimits.windows.filter(
+      (window) => window.kind === "weekly" && windowLimitsModel(window, model),
+    );
+    if (weekly.length === 0) continue;
+    const left = Math.min(...weekly.map(remainingPercent));
+    if (left > (best?.left ?? 0)) {
+      best = { name: provider.displayName?.trim() || String(provider.instanceId), left };
+    }
+  }
+  return best;
+}
+
 export const USAGE_LIMITS_COMMAND = {
   name: "usage-limits",
   description: "Show this provider's usage limits",
@@ -1227,7 +1279,12 @@ export function collectProviderUsageLimits(
     string,
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
-  for (const provider of providersWithLimits(providers)) {
+  // The selected instance's own account leads the report.
+  const ordered = [
+    ...providersWithLimits([selected]),
+    ...providersWithLimits(providers).filter((provider) => provider.instanceId !== instanceId),
+  ];
+  for (const provider of ordered) {
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;

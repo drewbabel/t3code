@@ -10,6 +10,8 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
+  otherAccountWeeklyRoom,
+  otherUsageAccounts,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectHttpQuotaSources,
@@ -1231,6 +1233,46 @@ describe("/usage-limits", () => {
       plan: "Codex OSS",
     });
     expect(report?.notices).toEqual([]);
+  });
+
+  it("leads with the selected instance and names the others shown in Usage", () => {
+    const claudeAgent = ProviderDriverKind.make("claudeAgent");
+    const account = (id: string, displayName: string, weekly: number, scoped: number) =>
+      provider({
+        driver: claudeAgent,
+        instanceId: ProviderInstanceId.make(id),
+        displayName,
+        auth: { status: "authenticated", email: `${id}@example.com` },
+        usageLimits: {
+          checkedAt: limits.checkedAt,
+          windows: [
+            { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: weekly },
+            { id: "seven_day_fable", kind: "weekly", label: "Fable", usedPercent: scoped },
+          ],
+        },
+      });
+    const work = account("claudeAgent", "Work", 32, 84);
+    const me = account("claude_2", "Me", 99, 37);
+    const accounts = [work, me];
+    const allowed = {
+      [work.instanceId]: { driver: claudeAgent, usageAccess: "allowed" as const },
+      [me.instanceId]: { driver: claudeAgent, usageAccess: "allowed" as const },
+    };
+    const report = collectProviderUsageLimits(me.instanceId, accounts, [], now);
+    expect(report?.accounts.map(({ id }) => id)).toEqual(["claude_2", "claudeAgent"]);
+
+    const others = (instances: Parameters<typeof otherUsageAccounts>[2]) =>
+      otherUsageAccounts(me.instanceId, accounts, instances).map(({ displayName }) => displayName);
+    expect(others(allowed)).toEqual(["Work"]);
+    expect(
+      others({ [work.instanceId]: { driver: claudeAgent, usageAccess: "denied" as const } }),
+    ).toEqual([]);
+
+    const room = (model: string, list = accounts) =>
+      otherAccountWeeklyRoom(me.instanceId, model, list, allowed, now);
+    expect(room("claude-opus-5-5")).toEqual({ name: "Work", left: 68 });
+    expect(room("claude-fable-5")).toEqual({ name: "Work", left: 16 });
+    expect(room("claude-fable-5", [account("claudeAgent", "Work", 32, 100), me])).toBeNull();
   });
 
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {

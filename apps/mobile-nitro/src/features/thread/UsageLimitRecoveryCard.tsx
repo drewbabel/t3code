@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -12,6 +13,7 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
+import { otherAccountWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -19,6 +21,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { useDeadlinePassed, useNowAfter } from "../../state/threadList.ts";
 import { threadEnvironment } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -52,6 +55,7 @@ function UsageLimitRecoveryCardContent(props: {
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -90,6 +94,14 @@ function UsageLimitRecoveryCardContent(props: {
     !runId
   )
     return null;
+  const room = otherAccountWeeklyRoom(
+    m,
+    thread.modelSelection.instanceId,
+    thread.modelSelection.model,
+    config?.providers ?? [],
+    config?.settings.providerInstances ?? {},
+    nowMs,
+  );
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
   const isRetry = resetAt !== (thread.runtime.usageLimitResetAt ?? null);
@@ -212,6 +224,11 @@ function UsageLimitRecoveryCardContent(props: {
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
           <Text fontSize={14} color={theme.muted}>
             {resetText}
+          </Text>
+        ) : null}
+        {room && !chatGptLimit && !resetPassed ? (
+          <Text fontSize={14} color={theme.muted}>
+            {room}
           </Text>
         ) : null}
         {chatGptLimit || canSchedule ? (
