@@ -569,6 +569,31 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
   expect(state.badge).toHaveBeenLastCalledWith(0);
 });
 
+it.each([
+  [2, "Answered, agents still working"],
+  [0, "Answered, still working"],
+])("notifies an answer held by %i agents in only-when-needed mode", async (agents, title) => {
+  using _timers = fakeTimers();
+  await using app = setup();
+  state.onlyWhenNeeded = true;
+  app.start();
+  const answered = {
+    ...toV2ThreadShell(thread),
+    status: "idle",
+    pendingBackgroundTasks: [{ taskId: "task", taskType: "background_task", description: "Build" }],
+    runningSubagentCount: agents,
+    latestRunCompletedAt: DateTime.makeUnsafe("2026-09-13T07:00:01.000Z"),
+    answeredAt: DateTime.makeUnsafe("2026-09-13T07:00:01.000Z"),
+    lastVisitedAt: SHELL_NOW,
+  };
+  state.shells.set("one", { status: "live", snapshot: Option.some({ threads: [answered] }) });
+  await vi.advanceTimersByTimeAsync(RELEASED_COMPLETION_GRACE_MS);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent.map((sent) => [sent.title, sent.options.body])).toEqual([
+    [title, "Test thread"],
+  ]);
+});
+
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
   await using app = setup();
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });

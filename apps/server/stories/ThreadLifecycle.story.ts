@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import * as DateTime from "effect/DateTime";
@@ -594,4 +600,280 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       );
     },
   );
+});
+
+describe("Spec: Answers while background work goes on", () => {
+  const minute = Story.advance("1 minute");
+  const agents = (thread: ThreadId, ...ids: ReadonlyArray<string>) =>
+    Story.emit(
+      Provider.backgroundTasks(
+        thread,
+        ids.map((taskId) => ({ taskId, kind: "subagent" })),
+      ),
+    );
+  const done = (thread: ThreadId) => Story.emit(Provider.turnCompleted(thread));
+  /** The minute, counted from the start of the story, in which the shell says the user was answered. */
+  const answeredAt = (thread: ThreadId, expected: number | null) => {
+    const check = (shell: OrchestrationV2ThreadShell) =>
+      assert.equal(
+        shell.answeredAt == null ? null : DateTime.toEpochMillis(shell.answeredAt) / 60_000,
+        expected,
+      );
+    return [
+      Story.shell(thread, check),
+      Story.projection(thread, (projection) => check(threadShellFromProjection(projection))),
+    ];
+  };
+  const turn = (
+    thread: ThreadId,
+    text: string,
+    options: Parameters<typeof Thread.send>[2] = {},
+  ) => [
+    minute,
+    Story.when(Thread.send(thread, text, options)),
+    ...Story.turnStarts(thread, new RegExp(text)),
+    agents(thread, "a"),
+    done(thread),
+  ];
+  /** An agent ends, and its report starts a run while `left` go on. */
+  const agentReports = (thread: ThreadId, text: string, ...left: ReadonlyArray<string>) => [
+    minute,
+    agents(thread, ...left),
+    Story.when(Thread.send(thread, text, { createdBy: "agent", creationSource: "provider" })),
+    ...Story.turnStarts(thread, text),
+    agents(thread, ...left),
+    done(thread),
+  ];
+
+  it.effect("keeps the answer through the runs its agents start, until the thread rests", () => {
+    const story = Story.make({ name: "answers-agents" });
+    const t1 = Thread.ref("answers-agents");
+    return story(
+      Story.runningTurn(t1, "review this with three agents"),
+      agents(t1, "a", "b", "c"),
+      minute,
+      answeredAt(t1, null),
+      done(t1),
+      answeredAt(t1, 1),
+      ...agentReports(t1, "a is done", "b", "c"),
+      answeredAt(t1, 1),
+      ...agentReports(t1, "b is done", "c"),
+      answeredAt(t1, 1),
+      ...agentReports(t1, "c is done"),
+      Story.shell(t1, (shell) => assert.equal(shell.status, "completed")),
+      answeredAt(t1, 1),
+    );
+  });
+
+  it.effect("takes the newest message the user typed, not one that something else sent", () => {
+    const story = Story.make({ name: "answers-origin" });
+    const t1 = Thread.ref("answers-origin");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a"),
+      done(t1),
+      answeredAt(t1, 0),
+      ...turn(t1, "from another chat", { createdBy: "agent", creationSource: "mcp" }),
+      answeredAt(t1, 0),
+      ...turn(t1, "on a schedule", { scheduledTaskId: ScheduledTaskId.make("task:check") }),
+      answeredAt(t1, 0),
+      ...turn(t1, "second question"),
+      answeredAt(t1, 3),
+      ...turn(t1, "synced from a terminal", { creationSource: "server" }),
+      answeredAt(t1, 3),
+    );
+  });
+
+  it.effect("keeps the answer of a turn whose queued follow-up was deleted", () => {
+    const story = Story.make({ name: "answers-deleted-queue" });
+    const t1 = Thread.ref("answers-deleted-queue");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a"),
+      minute,
+      Story.when(Thread.queue(t1, "second question")),
+      Story.when(Thread.cancelQueued(t1)),
+      minute,
+      done(t1),
+      answeredAt(t1, 2),
+    );
+  });
+
+  it.effect("keeps the answer of a turn whose approval was declined with feedback", () => {
+    const story = Story.make({ name: "answers-feedback" });
+    const t1 = Thread.ref("answers-feedback");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a"),
+      minute,
+      Story.emit(Provider.approvalRequest(t1, { id: "request", supportsFeedback: true })),
+      Story.when(
+        Thread.respond(t1, "request", { decision: "decline", feedback: "use another path" }),
+      ),
+      Story.call(Provider.respondToRuntimeRequest, { threadId: t1 }),
+      Story.succeed(Provider.respondToRuntimeRequest),
+      minute,
+      done(t1),
+      answeredAt(t1, 2),
+    );
+  });
+
+  it.effect("waits for a queued follow-up instead of giving the answer before it", () => {
+    const story = Story.make({ name: "answers-queue" });
+    const t1 = Thread.ref("answers-queue");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a"),
+      minute,
+      Story.when(Thread.queue(t1, "second question")),
+      done(t1),
+      Story.turnStarts(t1, "second question"),
+      answeredAt(t1, null),
+      agents(t1, "a"),
+      minute,
+      done(t1),
+      answeredAt(t1, 2),
+    );
+  });
+
+  it.effect("takes the turn that ended last, not the message sent last", () => {
+    const story = Story.make({ name: "answers-reordered-queue" });
+    const t1 = Thread.ref("answers-reordered-queue");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      minute,
+      Story.when(Thread.queue(t1, "second question")),
+      minute,
+      Story.when(Thread.queue(t1, "third question")),
+      Story.when(Thread.reorderQueued(t1, 1, 0)),
+      done(t1),
+      Story.turnStarts(t1, "third question"),
+      minute,
+      done(t1),
+      Story.turnStarts(t1, "second question"),
+      answeredAt(t1, null),
+      agents(t1, "a"),
+      minute,
+      done(t1),
+      answeredAt(t1, 4),
+    );
+  });
+
+  it.effect("takes a follow-up steered into a run an agent started", () => {
+    const story = Story.make({ name: "answers-steer" });
+    const t1 = Thread.ref("answers-steer");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a", "b"),
+      done(t1),
+      Story.when(Thread.send(t1, "a is done", { createdBy: "agent", creationSource: "provider" })),
+      Story.turnStarts(t1, "a is done"),
+      answeredAt(t1, 0),
+      minute,
+      Story.when(Thread.steer(t1, "second question")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.succeed(Provider.steerTurn),
+      answeredAt(t1, null),
+      agents(t1, "b"),
+      minute,
+      done(t1),
+      answeredAt(t1, 2),
+    );
+  });
+
+  it.effect.each(["failed", "interrupted"] as const)(
+    "gives no answer from a %s turn and keeps the one before it",
+    (end) => {
+      const story = Story.make({ name: `answers-${end}` });
+      const t1 = Thread.ref(`answers-${end}`);
+      const ends = () =>
+        end === "failed"
+          ? [Story.emit(Provider.turnFailed(t1, { message: "mid-turn provider failure" }))]
+          : [Story.when(Thread.interrupt(t1)), ...Story.turnInterrupts(t1)];
+      return story(
+        Story.runningTurn(t1, "first question"),
+        ends(),
+        ...turn(t1, "from another chat", { createdBy: "agent", creationSource: "mcp" }),
+        answeredAt(t1, null),
+        ...turn(t1, "second question"),
+        answeredAt(t1, 2),
+        minute,
+        Story.when(Thread.send(t1, "third question")),
+        Story.turnStarts(t1, /third question/),
+        answeredAt(t1, null),
+        ends(),
+        ...turn(t1, "from another chat again", { createdBy: "agent", creationSource: "mcp" }),
+        answeredAt(t1, 2),
+      );
+    },
+  );
+
+  it.effect("follows a rewind to the answers that are left", () => {
+    const story = Story.make({
+      name: "answers-rewind",
+      providers: { codex: { driver: "codex", rollbackKeepsBackgroundWork: true } },
+    });
+    const t1 = Thread.ref("answers-rewind");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a"),
+      done(t1),
+      ...turn(t1, "second question"),
+      answeredAt(t1, 1),
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, { threadId: t1 }),
+      Story.succeed(Provider.rollbackThread),
+      Story.runs(t1, ["completed", "rolled_back"]),
+      answeredAt(t1, 0),
+      ...turn(t1, "third question"),
+      answeredAt(t1, 2),
+    );
+  });
+
+  it.effect("keeps an answer through snooze, archive and a server restart", () => {
+    const story = Story.make({ name: "answers-kept" });
+    const t1 = Thread.ref("answers-kept");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      agents(t1, "a"),
+      minute,
+      done(t1),
+      ...turn(t1, "from another chat", { createdBy: "agent", creationSource: "mcp" }),
+      answeredAt(t1, 1),
+      Story.when(Thread.snooze(t1, "1970-01-01T01:00:00.000Z")),
+      answeredAt(t1, 1),
+      Story.when(Thread.archive(t1)),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      answeredAt(t1, 1),
+      Story.when(Thread.unarchive(t1)),
+      answeredAt(t1, 1),
+      Story.reconcile("startup"),
+      answeredAt(t1, 1),
+    );
+  });
+
+  it.effect("has no separate answer when the turn ends with nothing running", () => {
+    const story = Story.make({ name: "answers-plain" });
+    const t1 = Thread.ref("answers-plain");
+    return story(
+      Story.runningTurn(t1, "what time is it"),
+      minute,
+      done(t1),
+      answeredAt(t1, null),
+      Story.shell(t1, (shell) => assert.equal(shell.status, "completed")),
+    );
+  });
+
+  it.effect("has no answer from a turn the user stopped", () => {
+    const story = Story.make({ name: "answers-stopped" });
+    const t1 = Thread.ref("answers-stopped");
+    return story(
+      Story.runningTurn(t1, "review this"),
+      agents(t1, "a"),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      answeredAt(t1, null),
+    );
+  });
 });

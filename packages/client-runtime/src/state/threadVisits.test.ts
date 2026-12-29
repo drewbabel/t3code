@@ -44,6 +44,7 @@ interface Shell {
   readonly lastVisitedAt?: string | null;
   readonly opens?: { readonly openedAt: number } | null;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly source?: { readonly answeredAt: DateTime.Utc; readonly latestRunCompletedAt: null };
   readonly wokeAt?: string | null;
 }
 
@@ -143,6 +144,17 @@ it("sends an unseen completion without waiting for the throttle", () => {
   });
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+});
+
+it("sends an unseen answer without waiting for the throttle while a later run works", () => {
+  using t = setup("thread-answer", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
+  t.mount();
+  t.update({
+    updatedAt: at(20),
+    lastVisitedAt: at(10),
+    source: { answeredAt: DateTime.makeUnsafe(at(19)), latestRunCompletedAt: null },
+  });
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 

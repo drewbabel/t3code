@@ -12,14 +12,21 @@ const working: ThreadNotificationObservation = {
   requestId: null,
   settled: false,
   completedAt: null,
+  heldCompletedAt: null,
+  answeredAt: null,
+  answerSeen: false,
   backgroundWake: false,
 };
 const completed = (at: number): ThreadNotificationObservation => ({
-  attention: null,
-  requestId: null,
+  ...working,
   settled: true,
   completedAt: at,
-  backgroundWake: false,
+});
+/** Background work holds a run that completed, after the user's message was answered. */
+const held = (at: number, answeredAt = at): ThreadNotificationObservation => ({
+  ...working,
+  heldCompletedAt: at,
+  answeredAt,
 });
 const waking: ThreadNotificationObservation = { ...working, backgroundWake: true };
 const woke = (at: number): ThreadNotificationObservation => ({
@@ -145,6 +152,135 @@ describe("createThreadNotificationGate", () => {
       ["thread", "completion"],
       ["thread", "completion"],
     ]);
+  });
+});
+
+describe("createThreadNotificationGate answers", () => {
+  function answers() {
+    const timers = fakeTimers();
+    const { notify, ...rest } = harness();
+    const elapse = () => vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
+    const kinds = () => notify.mock.calls.map(([, kind]) => kind as string);
+    return { ...rest, elapse, kinds, [Symbol.dispose]: () => timers[Symbol.dispose]() };
+  }
+
+  it("notifies an answer once through later runs, then the thread coming to rest", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.observe({ ...working, answeredAt: 1 });
+    t.elapse();
+    expect(t.kinds()).toEqual(["answer"]);
+    t.observe(held(2, 1));
+    t.elapse();
+    t.observe({ ...working, answeredAt: 1 });
+    t.observe(completed(3));
+    t.elapse();
+    expect(t.kinds()).toEqual(["answer", "completion"]);
+  });
+
+  it("notifies the answer's own completion once its background work ends without a run", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.elapse();
+    t.observe(completed(1));
+    t.elapse();
+    expect(t.kinds()).toEqual(["answer", "completion"]);
+  });
+
+  it("notifies only the completion when the thread comes to rest within the grace", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.observe(completed(1));
+    t.elapse();
+    expect(t.kinds()).toEqual(["completion"]);
+  });
+
+  it("lets a run started by the end of the background work replace the completion", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.elapse();
+    t.observe(completed(1));
+    t.observe({ ...working, answeredAt: 1 });
+    t.elapse();
+    t.observe(completed(2));
+    expect(t.kinds()).toEqual(["answer", "completion"]);
+  });
+
+  it("notifies each newer answer", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.elapse();
+    t.observe(working);
+    t.observe(held(2));
+    t.elapse();
+    expect(t.kinds()).toEqual(["answer", "answer"]);
+  });
+
+  it("does not repeat an answer that a later message hid until it was cancelled", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.elapse();
+    t.observe(working);
+    t.observe(held(1));
+    t.elapse();
+    expect(t.kinds()).toEqual(["answer"]);
+  });
+
+  it.each([
+    ["first sighting", (t: ReturnType<typeof answers>) => t.observe(held(1))],
+    [
+      "one in a snoozed thread",
+      (t: ReturnType<typeof answers>) => {
+        t.observe(working);
+        t.observe(held(1), snoozed);
+      },
+    ],
+    [
+      "one in an archived thread",
+      (t: ReturnType<typeof answers>) => {
+        t.observe(working);
+        t.observe(held(1), { ...visible, archived: true });
+      },
+    ],
+    [
+      "one opened within the grace",
+      (t: ReturnType<typeof answers>) => {
+        t.observe(working);
+        t.observe(held(1));
+        t.observe({ ...held(1), answerSeen: true });
+      },
+    ],
+    [
+      "one already notified as completed",
+      (t: ReturnType<typeof answers>) => {
+        t.observe(completed(0));
+        t.observe(completed(1), snoozed);
+      },
+    ],
+  ])("never notifies %s, even when marked unread later", (_name, arrange) => {
+    using t = answers();
+    arrange(t);
+    t.observe({ ...held(1) });
+    t.elapse();
+    expect(t.kinds()).toEqual([]);
+  });
+
+  it("pauses an answer while the snapshot is stale", () => {
+    using t = answers();
+    t.observe(working);
+    t.observe(held(1));
+    t.gate.pause();
+    t.elapse();
+    expect(t.kinds()).toEqual([]);
+    t.observe(held(1));
+    t.elapse();
+    expect(t.kinds()).toEqual(["answer"]);
   });
 });
 

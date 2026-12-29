@@ -557,6 +557,7 @@ describe("Working shelf (beta)", () => {
       id: string,
       input: { createdAt: string; completedAt?: string | null; unsettledAt?: string },
     ) => ({
+      ...idle,
       id: ThreadId.make(id),
       environmentId: localEnvironmentId,
       createdAt: input.createdAt,

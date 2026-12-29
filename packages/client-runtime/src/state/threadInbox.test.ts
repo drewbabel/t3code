@@ -1,5 +1,6 @@
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -7,7 +8,7 @@ import {
   isThreadWorking,
   sortInboxThreadsByReturn,
 } from "./threadInbox.ts";
-import { resolveThreadListStatus } from "./threadStatus.ts";
+import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -163,6 +164,108 @@ describe("createInboxReturnTracker", () => {
       "b",
       "a",
     ]);
+  });
+});
+
+describe("an answer the user has not opened", () => {
+  const answered = (lastVisitedAt: string, laterRunAt?: string) => ({
+    ...thread("answered", true),
+    lastVisitedAt,
+    source: {
+      answeredAt: DateTime.makeUnsafe("2026-06-01T02:00:00.000Z"),
+      pendingRuntimeRequest: null,
+    },
+    ...(laterRunAt === undefined
+      ? {}
+      : {
+          latestRun: {
+            runId: RunId.make("later"),
+            assistantMessageId: null,
+            status: "running" as const,
+            requestedAt: laterRunAt,
+            startedAt: laterRunAt,
+            completedAt: null,
+          },
+        }),
+  });
+  const status = (input: ReturnType<typeof answered>) =>
+    resolveThreadListRowStatus({
+      ...input,
+      source: { ...input.source, latestRunQuiet: false },
+    });
+
+  it("shows as answered outside Working until opened, through later runs", () => {
+    for (const laterRunAt of [undefined, "2026-06-01T03:00:00.000Z"]) {
+      const unseen = answered("2026-06-01T01:00:00.000Z", laterRunAt);
+      expect([status(unseen), isThreadWorking(unseen)]).toEqual(["answered", false]);
+      const seen = answered("2026-06-01T02:00:00.000Z", laterRunAt);
+      expect([status(seen), isThreadWorking(seen)]).toEqual(["working", true]);
+    }
+  });
+
+  it("gives way to a question", () => {
+    const asking = { ...answered("2026-06-01T01:00:00.000Z"), hasPendingUserInput: true };
+    expect(status(asking)).toBe("input");
+  });
+
+  it("sorts by the answer, not by the runs after it", () => {
+    const done = {
+      ...thread("done", false),
+      createdAt: "2026-06-01T02:30:00.000Z",
+    };
+    const order = (rows: ReadonlyArray<typeof done | ReturnType<typeof answered>>) =>
+      sortInboxThreadsByReturn(rows).map((row) => row.id);
+    expect(order([answered("2026-06-01T01:00:00.000Z", "2026-06-01T03:00:00.000Z"), done])).toEqual(
+      ["done", "answered"],
+    );
+  });
+
+  const at = (hour: number) => `2026-06-01T0${hour}:00:00.000Z`;
+  const ended = (status: "completed" | "failed", requested: number, completed: number) => ({
+    runId: RunId.make(`ran-${requested}`),
+    assistantMessageId: null,
+    status,
+    requestedAt: at(requested),
+    startedAt: at(requested),
+    completedAt: at(completed),
+  });
+  it.each([
+    ["completes", { runtime: null, latestRun: ended("completed", 3, 5) }, at(3)],
+    ["fails", { runtime: null, latestRun: ended("failed", 3, 5) }, at(3)],
+    ["asks a question", { hasPendingUserInput: true }, at(3)],
+    // Its agents end without a run, so the answer is still the latest result.
+    ["rests on its answer", { runtime: null }, null],
+  ])("returns to the top when its work %s, and stays there once opened", (_name, change, runAt) => {
+    vi.useFakeTimers();
+    try {
+      const tracker = createInboxReturnTracker();
+      const list = (hour: number, rows: NonNullable<Parameters<typeof tracker.observe>[0]>) => {
+        vi.setSystemTime(Date.parse(at(hour)));
+        const { isWorking, returnedAt } = tracker.observe(rows);
+        const active = rows.filter((row) => !isWorking(row));
+        return sortInboxThreadsByReturn(active, returnedAt).map((row) => row.id);
+      };
+      const visited = at(1);
+      const answer = { ...answered(visited), latestRun: ended("completed", 1, 2) };
+      const working = { ...thread("answered", true), lastVisitedAt: visited };
+      const done = { ...thread("done", false), latestRun: ended("completed", 1, 4) };
+      list(1, [working, thread("done", true)]);
+      list(2, [answer, thread("done", true)]);
+      vi.advanceTimersByTime(2_000);
+      expect(list(2, [answer, thread("done", true)])).toEqual(["answered"]);
+      list(4, [answer, done]);
+      vi.advanceTimersByTime(2_000);
+      const running = runAt === null ? answer : answered(visited, runAt);
+      expect(list(4, [running, done])).toEqual(["done", "answered"]);
+      const stopped = { ...running, ...change };
+      expect(list(5, [stopped, done])).toEqual(["answered", "done"]);
+      const opened = { ...stopped, lastVisitedAt: at(6) };
+      expect(list(6, [opened, done])).toEqual(["answered", "done"]);
+      vi.advanceTimersByTime(2_000);
+      expect(list(6, [opened, done])).toEqual(["answered", "done"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
