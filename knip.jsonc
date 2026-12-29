@@ -47,6 +47,7 @@
         "prove-scenario.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
+        "sign-macos-local.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
