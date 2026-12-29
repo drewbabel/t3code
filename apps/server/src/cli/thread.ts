@@ -1371,6 +1371,10 @@ const threadSendCommand = Command.make("send", {
     ),
     Flag.withDefault(false),
   ),
+  allowSessionInUse: Flag.Boolean("allow-session-in-use").pipe(
+    Flag.withDescription("Send although the thread's Claude chat is open in another process."),
+    Flag.withDefault(false),
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1412,6 +1416,7 @@ const threadSendCommand = Command.make("send", {
               message,
               mode: "queue",
               ...(flags.fresh ? { freshContext: true } : {}),
+              ...(flags.allowSessionInUse ? { allowSessionInUse: true } : {}),
               ...output,
             },
             OrchestratorMcpThreadSendResult,

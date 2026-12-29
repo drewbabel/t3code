@@ -26,6 +26,7 @@ import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
+import * as ClaudeSessionHolders from "./ClaudeSessionHolders.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
@@ -260,7 +261,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
 
 // One scanner serves the wizard's scan and imports, so imports can reuse its candidates.
 const layerAgentSessionScannerProvided = AgentSessionScanner.layer.pipe(
-  Layer.provide(ProviderSessionRuntime.layer),
+  Layer.provide(Layer.merge(ProviderSessionRuntime.layer, ProjectStore.layer)),
 );
 const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
   Layer.provide(
@@ -298,6 +299,7 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
+      ClaudeSessionHolders.layer.pipe(Layer.provide(layerAgentSessionScannerProvided)),
     ),
   ),
 );

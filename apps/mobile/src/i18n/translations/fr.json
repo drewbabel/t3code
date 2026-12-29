@@ -114,6 +114,7 @@
   "370aa14a5261f671": "Le worktree de la PR contient des modifications locales et n’a pas pu être mis à jour vers la tête de la PR. Résolvez-les avant de réessayer.",
   "bbc3826324ee9807": "Un message en file d’attente ne peut pas rester vide.",
   "38e12614234123c2": "Il a peut-être déjà démarré. Votre modification est toujours dans la zone de saisie.",
+  "6613dec18998c6c2": "Envoyer quand même",
   "49413c094f376c9d": "Cet environnement n’a pas pu signaler son utilisation.",
   "048e5d07e2ae001e": "Votre choix de transcription a changé.",
   "a10ccb794f8ad2a5": "Installez un modèle de transcription pour cet environnement dans Paramètres → Voix, puis réessayez.",
@@ -4132,6 +4133,10 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "a733e0f7d28857f7": "Envoyer alors que cette discussion est ouverte dans un terminal ?",
+  "d6269187d82ae0cd": "Envoyer alors que cette discussion est ouverte dans un autre T3 Code ?",
+  "896d7b5bb64f7a97": "Envoyer alors que cette discussion est ouverte dans une autre app ?",
+  "fbaa9ffb75f8e766": "Si les deux la poursuivent, Claude oublie les messages de l’un des deux. Fermez-la d’abord là-bas.",
   "806f44c2bf6a1aa6": "Outils T3 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",

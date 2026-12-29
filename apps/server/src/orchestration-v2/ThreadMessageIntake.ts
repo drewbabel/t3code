@@ -39,6 +39,7 @@ function dispatchWasNotAccepted(
     case "OrchestratorRuntimeModeAboveCeilingError":
     case "OrchestratorSteerBlockedByQuestionError":
     case "ThreadManagementProviderInstanceDisabledError":
+    case "ThreadManagementSessionInUseError":
     case "ThreadManagementWorktreeRestoreError":
       return true;
     default:
@@ -239,6 +240,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     (command.type !== "queued-run.edit" || command.attachments === undefined)
   )
     return yield* threads.dispatch(command);
+  if (command.type === "message.dispatch") yield* threads.assertSessionNotInUse(command);
   // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
   if (command.type === "queued-run.edit") {
     if (yield* threads.hasReceipt(command.commandId)) {

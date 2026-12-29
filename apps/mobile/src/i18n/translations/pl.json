@@ -114,6 +114,7 @@
   "370aa14a5261f671": "Worktree PR-a ma lokalne zmiany i nie udało się go zaktualizować do najnowszego commita PR-a. Rozwiąż je, zanim spróbujesz ponownie.",
   "bbc3826324ee9807": "Wiadomość w kolejce nie może zostać pusta.",
   "38e12614234123c2": "Mogła już się rozpocząć. Twoja edycja jest nadal w kompozytorze.",
+  "6613dec18998c6c2": "Wyślij mimo to",
   "49413c094f376c9d": "To środowisko nie mogło zgłosić użycia.",
   "048e5d07e2ae001e": "Twój wybór transkrypcji się zmienił.",
   "a10ccb794f8ad2a5": "Zainstaluj model transkrypcji dla tego środowiska w Ustawienia → Głos, a następnie spróbuj ponownie.",
@@ -4455,6 +4456,10 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "a733e0f7d28857f7": "Wysłać, gdy ten czat jest otwarty w terminalu?",
+  "d6269187d82ae0cd": "Wysłać, gdy ten czat jest otwarty w innym T3 Code?",
+  "896d7b5bb64f7a97": "Wysłać, gdy ten czat jest otwarty w innej aplikacji?",
+  "fbaa9ffb75f8e766": "Jeśli będzie kontynuowany w obu miejscach, Claude zapomni wiadomości z jednego z nich. Najpierw zamknij go tam.",
   "806f44c2bf6a1aa6": "Narzędzia T3 Code",
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",

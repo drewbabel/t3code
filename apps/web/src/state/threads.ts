@@ -16,6 +16,10 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
+import {
+  SESSION_IN_USE_TITLE,
+  SESSION_IN_USE_WARNING,
+} from "@t3tools/client-runtime/state/session-in-use";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -27,7 +31,9 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Stream from "effect/Stream";
+import { getMessages } from "gt-react";
 
+import { requestConfirmDialog } from "../confirmDialog";
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -48,6 +54,11 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.commandHistoryAtom,
+  async (place) => {
+    const m = await getMessages();
+    const question = `${m(SESSION_IN_USE_TITLE[place])}\n${m(SESSION_IN_USE_WARNING)}`;
+    return (await requestConfirmDialog(question, { variant: "destructive" })) ?? false;
+  },
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadStateAtom = environmentThreads.stateAtom;

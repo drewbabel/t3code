@@ -333,6 +333,11 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
     case "ThreadManagementThreadArchivedError":
     case "ThreadManagementWorktreeRestoreError":
       return failure("thread_not_sendable", error.message);
+    case "ThreadManagementSessionInUseError":
+      return failure(
+        "thread_not_sendable",
+        `${error.message} To send anyway, set allowSessionInUse (\`t3 thread send --allow-session-in-use\`).`,
+      );
     case "ThreadManagementNoSteerableRunError":
       return failure(
         "thread_not_sendable",
@@ -4799,6 +4804,7 @@ const make = Effect.gen(function* () {
           attachments: [],
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
+          allowSessionInUse: input.allowSessionInUse ?? false,
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",
           creationSource: "mcp",
