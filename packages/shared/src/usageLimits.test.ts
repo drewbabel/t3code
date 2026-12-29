@@ -10,10 +10,11 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   collectProviderUsageLimits,
-  otherAccountWeeklyRoom,
+  otherAccountsWeeklyRoom,
   otherUsageAccounts,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
+  collectAccountLimitPools,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -1254,25 +1255,71 @@ describe("/usage-limits", () => {
     const work = account("claudeAgent", "Work", 32, 84);
     const me = account("claude_2", "Me", 99, 37);
     const accounts = [work, me];
-    const allowed = {
-      [work.instanceId]: { driver: claudeAgent, usageAccess: "allowed" as const },
-      [me.instanceId]: { driver: claudeAgent, usageAccess: "allowed" as const },
-    };
     const report = collectProviderUsageLimits(me.instanceId, accounts, [], now);
     expect(report?.accounts.map(({ id }) => id)).toEqual(["claude_2", "claudeAgent"]);
 
-    const others = (instances: Parameters<typeof otherUsageAccounts>[2]) =>
-      otherUsageAccounts(me.instanceId, accounts, instances).map(({ displayName }) => displayName);
-    expect(others(allowed)).toEqual(["Work"]);
     expect(
-      others({ [work.instanceId]: { driver: claudeAgent, usageAccess: "denied" as const } }),
-    ).toEqual([]);
+      otherUsageAccounts(me.instanceId, accounts).map(({ displayName }) => displayName),
+    ).toEqual(["Work"]);
 
     const room = (model: string, list = accounts) =>
-      otherAccountWeeklyRoom(me.instanceId, model, list, allowed, now);
-    expect(room("claude-opus-5-5")).toEqual({ name: "Work", left: 68 });
-    expect(room("claude-fable-5")).toEqual({ name: "Work", left: 16 });
-    expect(room("claude-fable-5", [account("claudeAgent", "Work", 32, 100), me])).toBeNull();
+      otherAccountsWeeklyRoom(me.instanceId, model, list, now);
+    expect(room("claude-opus-5-5")).toEqual([{ name: "Work", left: 68 }]);
+    expect(room("claude-fable-5")).toEqual([{ name: "Work", left: 16 }]);
+    expect(room("claude-fable-5", [account("claudeAgent", "Work", 32, 100), me])).toEqual([]);
+  });
+
+  it.each([
+    ["neither organization is known", undefined, undefined, true],
+    ["only the first organization is known", "work-org", undefined, true],
+    ["only the second organization is known", undefined, "team-org", true],
+    ["their organizations differ", "work-org", "team-org", true],
+    ["both report one organization", "work-org", "work-org", false],
+  ])("lists two logins with one e-mail when %s", (_, workOrg, teamsOrg, apart) => {
+    const claudeAgent = ProviderDriverKind.make("claudeAgent");
+    const account = (id: string, displayName: string, usedPercent: number, workspaceId?: string) =>
+      provider({
+        driver: claudeAgent,
+        instanceId: ProviderInstanceId.make(id),
+        displayName,
+        auth: { status: "authenticated", email: "person@example.com", workspaceId },
+        usageLimits: {
+          checkedAt: limits.checkedAt,
+          windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent }],
+        },
+      });
+    const work = account("claudeAgent", "Work", 20, workOrg);
+    const teams = account("claude_teams", "Teams", 70, teamsOrg);
+    const providers = [work, teams];
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("local"),
+          { entry: { target: { label: "Mac" } }, serverConfig: { providers } },
+        ],
+      ]),
+    );
+    expect(
+      collectAccountLimitPools(accounts, now).map((pool) => [
+        pool.accounts.map(({ displayName }) => displayName),
+        pool.windows.map(({ remainingPercent }) => remainingPercent),
+      ]),
+    ).toEqual(
+      apart
+        ? [
+            [["Work"], [80]],
+            [["Teams"], [30]],
+          ]
+        : [[["Work"], [80]]],
+    );
+    expect(
+      collectProviderUsageLimits(work.instanceId, providers, [], now)?.accounts.map(
+        ({ id }) => id,
+      ),
+    ).toEqual(apart ? ["claudeAgent", "claude_teams"] : ["claudeAgent"]);
+    expect(otherAccountsWeeklyRoom(work.instanceId, "claude-opus-5-5", providers, now)).toEqual(
+      apart ? [{ name: "Teams", left: 30 }] : [],
+    );
   });
 
   it("supports a source-only provider and keeps duplicates when the native probe failed", () => {
