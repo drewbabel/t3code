@@ -47,6 +47,7 @@ const WATCH_RETRY_DELAY = "1 minute";
 const MAX_WATCH_RETRIES = 60;
 // Window loads first
 const CATCH_UP_DELAY = "2 seconds";
+const MAX_REST = Duration.seconds(5);
 const HEAD_BLOCK_BYTES = 128 * 1024;
 const BLOCK_BYTES = 1024 * 1024;
 const MAX_RECORD_BYTES = 256 * 1024 * 1024;
@@ -347,7 +348,24 @@ export const make = Effect.gen(function* () {
       : read.messages;
     const storedIds = new Set<string>(stored.map(({ id }) => id));
     let added = messages.filter(({ key }) => !storedIds.has(`${threadId}:${key}`));
-    if (reread) {
+    // Refills capped imports
+    const refills =
+      reread &&
+      !startedHere &&
+      runs.length === 0 &&
+      stored.length > 0 &&
+      stored.length <= messages.length &&
+      stored.every(({ id }) => AgentSessionImporter.INDEXED_MESSAGE_ID.test(id));
+    if (refills) {
+      added = messages.filter(({ message }, index) => {
+        const slot = stored[index];
+        return (
+          slot === undefined ||
+          messageKey(slot.role, slot.text, DateTime.toEpochMillis(slot.createdAt)) !==
+            messageKey(message.role, message.text, Date.parse(message.createdAt))
+        );
+      });
+    } else if (reread) {
       const unmatched = new Map<string, number>();
       for (const { role, text, createdAt } of stored) {
         const key = messageKey(role, text, DateTime.toEpochMillis(createdAt));
@@ -405,13 +423,14 @@ export const make = Effect.gen(function* () {
         },
       });
     }
-    for (const { key, message } of added) {
+    for (const entry of added) {
       const messageEvents = ImportedHistory.importedMessageEvents({
         prefix: AgentSessionImporter.IMPORT_EVENT_PREFIX,
         threadId,
-        index: stored.length,
-        key,
-        message,
+        message: entry.message,
+        ...(refills
+          ? { index: messages.indexOf(entry) }
+          : { index: stored.length, key: entry.key }),
       });
       for (const event of messageEvents) {
         if (event.type === "turn-item.updated") {
@@ -422,7 +441,20 @@ export const make = Effect.gen(function* () {
             placement: "newest_run",
           });
         }
-        events.push(event);
+        events.push(
+          refills ? { ...event, id: yield* idAllocator.allocate.event({ threadId }) } : event,
+        );
+      }
+    }
+    if (refills && messages.length > stored.length) {
+      const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"]);
+      if (turnItems.some(({ id }) => id === AgentSessionImporter.historyNoticeId(threadId))) {
+        const notice = AgentSessionImporter.historyTruncatedEvent({
+          threadId,
+          at: thread.createdAt,
+          omittedMessageCount: 0,
+        });
+        events.push({ ...notice, id: yield* idAllocator.allocate.event({ threadId }) });
       }
     }
     const active = providerThreads.find(({ id }) => id === thread.activeProviderThreadId);
@@ -643,7 +675,7 @@ export const make = Effect.gen(function* () {
           ({ filePath }) =>
             // Uses half a core
             Effect.timed(syncSafely({ ...home, filePath })).pipe(
-              Effect.flatMap(([duration]) => Effect.sleep(duration)),
+              Effect.flatMap(([duration]) => Effect.sleep(Duration.min(duration, MAX_REST))),
             ),
           { discard: true },
         ),

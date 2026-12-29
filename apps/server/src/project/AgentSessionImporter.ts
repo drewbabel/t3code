@@ -122,7 +122,7 @@ const messageEvents = (input: {
   readonly message: ImportedHistory.ImportedHistoryMessage;
 }) => ImportedHistory.importedMessageEvents({ prefix: IMPORT_EVENT_PREFIX, ...input });
 
-const INDEXED_MESSAGE_ID = /:\d{6}$/;
+export const INDEXED_MESSAGE_ID = /:\d{6}$/;
 
 export interface LiveAgentSession {
   readonly session: AgentSessionScanner.ImportableAgentSession;
@@ -145,7 +145,10 @@ export const providerThreadEvent = (
   payload,
 });
 
-function historyTruncatedEvent(input: {
+export const historyNoticeId = (threadId: ThreadId) =>
+  TurnItemId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`);
+
+export function historyTruncatedEvent(input: {
   readonly threadId: ThreadId;
   readonly at: DateTime.Utc;
   readonly omittedMessageCount: number;
@@ -157,7 +160,7 @@ function historyTruncatedEvent(input: {
     threadId,
     occurredAt: at,
     payload: {
-      id: TurnItemId.make(`${IMPORT_EVENT_PREFIX}:history-truncated:${threadId}`),
+      id: historyNoticeId(threadId),
       threadId,
       runId: null,
       nodeId: null,
@@ -172,7 +175,10 @@ function historyTruncatedEvent(input: {
       completedAt: at,
       updatedAt: at,
       type: "system_notice",
-      message: `${omittedMessageCount} earlier ${omittedMessageCount === 1 ? "message was" : "messages were"} not imported. This thread keeps the first user message and the most recent history. The original session transcript is unchanged.`,
+      message:
+        omittedMessageCount === 0
+          ? "This thread holds the full history of its session."
+          : `${omittedMessageCount} earlier ${omittedMessageCount === 1 ? "message was" : "messages were"} not imported. This thread keeps the first user message and the most recent history. The original session transcript is unchanged.`,
     },
   };
 }
