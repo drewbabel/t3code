@@ -605,6 +605,33 @@ it.effect("leaves out the chats of an account that is hidden", () =>
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );
 
+it.effect("stops adding to a chat once its account is hidden", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, ...rest } = yield* makeSync();
+    const { text, from } = yield* ownedByLinkedAccount(rest, true);
+    yield* append(text, from);
+    const before = yield* projections.getThreadRecords(linkedThreadId, ["messages"]);
+    const hidden = {
+      ...from,
+      accounts: from.accounts.map((account) => ({ ...account, showChats: false })),
+    };
+    yield* append(rest.line("u9", "user", "While hidden"), hidden);
+    const after = yield* projections.getThreadRecords(linkedThreadId, ["messages"]);
+    expect(after.messages).toEqual(before.messages);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("adds a record once when the transcript repeats it", () =>
+  Effect.gen(function* () {
+    const { append, line } = yield* makeSync();
+    yield* append(line("u1", "user", "Fix it") + line("a1", "assistant", "Fixed"));
+    yield* append(line("u2", "user", "Again").repeat(2));
+    yield* append(line("a2", "assistant", "Done"));
+    expect(yield* threadTexts).toEqual(["Fix it", "Fixed", "Again", "Done"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
 it.effect("adds terminal messages once to a chat that was started in T3", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
