@@ -41,7 +41,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
 
-const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
+export const IMPORT_EVENT_PREFIX = "agent-session-import:v2";
 // Keeps each IN (?) query below SQLite's 32,766 bound-parameter limit.
 const THREAD_METADATA_BATCH_SIZE = 10_000;
 const CLAUDE_SESSION_ID_PATTERN =
@@ -124,7 +124,7 @@ const messageEvents = (input: {
 const importedContextUsage = (thread: AgentSessionScanner.AgentSessionThread) =>
   thread.contextTokens === null ? null : { usedTokens: thread.contextTokens };
 
-const providerThreadEvent = (
+export const providerThreadEvent = (
   threadId: ThreadId,
   payload: OrchestrationV2ProviderThread,
 ): OrchestrationV2DomainEvent => ({
@@ -183,6 +183,7 @@ const make = Effect.gen(function* () {
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
   const importRecentAgentThreads = Effect.fn("importRecentAgentThreadsV2")(function* (
     input: AgentSessionImportInput,
+    live?: AgentSessionScanner.LiveClaudeTranscript,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-projects", cause })),
@@ -250,7 +251,7 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources, live);
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -312,6 +313,7 @@ const make = Effect.gen(function* () {
           });
           const existing = yield* Effect.option(orchestrator.getThreadRecords(threadId, []));
           if (Option.isSome(existing)) {
+            if (live !== undefined) return "existing" as const;
             // A deleted thread is created again below, in the project that imports it now.
             if (
               existing.value.thread.deletedAt === null &&
@@ -460,8 +462,8 @@ const make = Effect.gen(function* () {
             createdAt,
             updatedAt,
             archivedAt: null,
-            settledOverride: "settled",
-            settledAt: updatedAt,
+            settledOverride: live === undefined ? "settled" : null,
+            settledAt: live === undefined ? updatedAt : null,
             unsettledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
