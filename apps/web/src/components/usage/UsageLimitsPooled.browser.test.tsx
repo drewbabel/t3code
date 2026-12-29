@@ -62,17 +62,19 @@ it.each([
 
   await using screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
-      <UsageLimitsPooled
-        now={now}
-        presentations={
-          new Map([
-            [
-              EnvironmentId.make("primary"),
-              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
-            ],
-          ])
-        }
-      />
+      <div style={{ paddingTop: 320 }}>
+        <UsageLimitsPooled
+          now={now}
+          presentations={
+            new Map([
+              [
+                EnvironmentId.make("primary"),
+                { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+              ],
+            ])
+          }
+        />
+      </div>
     </RegistryContext.Provider>,
   );
 

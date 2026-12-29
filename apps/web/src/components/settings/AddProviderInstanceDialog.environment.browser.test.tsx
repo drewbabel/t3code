@@ -169,8 +169,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await using _screen = await render(dialog());
     await choose("Claude");
     await click("Next");
-    await userEvent.click(
-      document.querySelector('[role="switch"][aria-label="Show chats in sidebar"]')!,
+    await act(async () =>
+      document
+        .querySelector<HTMLElement>('[role="switch"][aria-label="Show chats in sidebar"]')!
+        .click(),
     );
     await click("Add provider");
     expect(settingsHooks.mutate.mock.lastCall?.[0].instance).toMatchObject({
