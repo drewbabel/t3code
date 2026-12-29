@@ -229,11 +229,54 @@ const makeSync = Effect.fn("ClaudeSessionSync.test.makeSync")(function* () {
       message: { role: type, content: text },
       ...fields,
     })}\n`;
+  const importCapped = Effect.fnUntraced(function* (
+    messages: ReadonlyArray<AgentSessionScanner.AgentSessionThreadMessage>,
+    omittedMessageCount: number,
+  ) {
+    yield* AgentSessionImporter.AgentSessionImporter.pipe(
+      Effect.flatMap((importer) =>
+        importer.importRecentAgentThreads(
+          { projectId },
+          {
+            settled: true,
+            session: {
+              _tag: "Importable",
+              worktree: null,
+              thread: {
+                source: "claudeAgent",
+                providerInstanceId,
+                providerSessionId: sessionId,
+                title: "Message 0",
+                model: null,
+                contextTokens: null,
+                createdAt: timestamp,
+                updatedAt: timestamp,
+                messages,
+                omittedMessageCount,
+              },
+              source: {
+                provider: "claudeAgent",
+                providerInstanceId,
+                providerSessionId: sessionId,
+                filePath: transcriptPath(sessionId),
+                size: 1,
+                mtimeMs: 1,
+                device: 1,
+                inode: 1,
+                birthtimeMs: null,
+              },
+            },
+          },
+        ),
+      ),
+      Effect.provide(layerImporter.pipe(Layer.provideMerge(layerOrchestrator))),
+    );
+  });
   const claudeHomes = AgentSessionScanner.AgentSessionScanner.pipe(
     Effect.flatMap((scanner) => scanner.claudeHomes),
     Effect.provide(layerScanner),
   );
-  return { append, claudeHomes, home, line, linkedHome, rewrite };
+  return { append, claudeHomes, home, importCapped, line, linkedHome, rewrite };
 });
 
 const threadTexts = Effect.gen(function* () {
@@ -432,6 +475,40 @@ it.effect("keeps every message of a long chat from an older Claude Code", () =>
     expect(messages.map(({ text }) => text)).toEqual(
       Array.from({ length: 450 }, (_, index) => `Message ${index}`),
     );
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("fills in the older messages that a capped import left out", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, importCapped, line } = yield* makeSync();
+    const history = Array.from({ length: 450 }, (_, index) => ({
+      role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+      text: `Message ${index}`,
+      createdAt: DateTime.formatIso(DateTime.add(now, { seconds: index - 450 })),
+    }));
+    yield* importCapped([...history.slice(0, 1), ...history.slice(-199)], 250);
+    const transcript = history.map(({ role, text, createdAt }, index) =>
+      line(`m${index}`, role, text, { timestamp: createdAt }),
+    );
+    const capped = yield* projections.getThreadRecords(threadId, ["messages"]);
+    expect(capped.messages).toHaveLength(200);
+    yield* append(transcript.join("") + line("last", "user", "One more"));
+    yield* append(line("reply", "assistant", "Sure"));
+    const { messages, turnItems } = yield* projections.getThreadRecords(threadId, [
+      "messages",
+      "turnItems",
+    ]);
+    const expected = [
+      ...Array.from({ length: 450 }, (_, index) => `Message ${index}`),
+      "One more",
+      "Sure",
+    ];
+    expect(messages.map(({ text }) => text)).toEqual(expected);
+    expect(turnItems.flatMap((item) => ("text" in item ? [item.text] : []))).toEqual(expected);
+    expect(
+      turnItems.flatMap((item) => (item.type === "system_notice" ? [item.message] : [])),
+    ).toEqual(["This thread holds the full history of its session."]);
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );
 
