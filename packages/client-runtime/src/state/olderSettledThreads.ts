@@ -259,14 +259,21 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     staleTimeMs: Number.POSITIVE_INFINITY,
     // A newer key unmounts this read; with no idle time its wait is interrupted before the RPC.
     idleTtlMs: 0,
-    execute: Effect.fn("OlderSettledThreads.readCounts")(function* (input: {
-      readonly generation: number;
-      readonly before: string;
-      readonly key: string;
-      readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
-      readonly immediate?: boolean;
-    }) {
-      if (input.immediate !== true) yield* Effect.sleep(COUNT_REREAD_DELAY);
+    execute: Effect.fn("OlderSettledThreads.readCounts")(function* (
+      input: {
+        readonly generation: number;
+        readonly before: string;
+        readonly key: string;
+        readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
+        readonly immediate?: boolean;
+      },
+      _emit: (value: OrchestrationV2OlderSettledThreadsPage) => Effect.Effect<void>,
+      previous: Option.Option<OrchestrationV2OlderSettledThreadsPage>,
+    ) {
+      // An answered read runs again on a reconnect, whose snapshot may be about to replace it.
+      if (input.immediate !== true || Option.isSome(previous)) {
+        yield* Effect.sleep(COUNT_REREAD_DELAY);
+      }
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: { settledAt: input.before },
         ...(input.excludeInstanceIds && { excludeInstanceIds: input.excludeInstanceIds }),
