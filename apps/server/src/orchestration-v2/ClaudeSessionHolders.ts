@@ -113,7 +113,8 @@ export const make = Effect.gen(function* () {
             .pipe(Effect.option, Effect.map(Option.flatMap(decodeSessionFile)));
           if (Option.isNone(file) || file.value.sessionId !== sessionId) continue;
           const { pid, procStart, entrypoint } = file.value;
-          if (ownAgents?.has(pid)) continue;
+          // Other agents can stay listed after they exit, when their pid may be reused.
+          if (ownAgents?.get(pid)?.agent === "claude") continue;
           if (yield* isLiveElsewhere(pid, procStart)) {
             return { key: `${pid}:${procStart}`, pid, openIn: placeOf(entrypoint) };
           }
