@@ -427,8 +427,7 @@ def answers(port, child, seconds):
     return False
 
 
-def try_app(app):
-    root = os.path.realpath(tempfile.mkdtemp(prefix="check-", dir=BASE))
+def try_app(app, root):
     log_path = f"{BASE}/logs/packed-app.log"
     print(f"packed app: running on a copy of the data, log in {log_path}", flush=True)
     data, config, home = f"{root}/t3/userdata", f"{root}/claude", f"{root}/home"
@@ -517,7 +516,6 @@ def try_app(app):
         elif thread_count(left) < before + 1:
             problem = "chats are missing after the new server ran"
         left.close()
-    shutil.rmtree(root, ignore_errors=True)
     if problem:
         raise Stop(f"packed app: {problem}, nothing was installed; log in {log_path}")
     print(f"packed app: passed, {before} chats kept and a new terminal chat synced", flush=True)
@@ -543,7 +541,10 @@ def build(folder, tag):
     copy_from_dmg(f"{place}/T3.dmg", f"{place}/T3.app")
     try:
         verify(f"{place}/T3.app", APP)
-        try_app(f"{place}/T3.app")
+        for left in glob.glob(f"{BASE}/check-*"):
+            shutil.rmtree(left, ignore_errors=True)
+        with tempfile.TemporaryDirectory(prefix="check-", dir=BASE, ignore_cleanup_errors=True) as spot:
+            try_app(f"{place}/T3.app", os.path.realpath(spot))
     finally:
         shutil.rmtree(f"{place}/T3.app", ignore_errors=True)
     must_be_unchanged(folder, commit)
