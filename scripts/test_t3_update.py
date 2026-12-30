@@ -193,6 +193,11 @@ class Merging(Case):
             said = self.quiet(self.tool.update, False, False)
         return calls, self.tool.read_json(f"{place}/release.json")["commit"], said
 
+    def commit_ours(self, name, text):
+        write(f"{self.repo}/{name}", text)
+        git(self.repo, "add", name)
+        git(self.repo, "commit", "-m", "more")
+
     def test_a_build_carries_the_version_of_the_release(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
@@ -249,6 +254,23 @@ class Merging(Case):
         git(self.repo, "worktree", "remove", f"{self.root}/elsewhere")
         self.update(lambda: None)
         self.assertEqual(git(self.repo, "show", "drew:b.txt"), "two")
+
+    def test_commits_made_during_a_build_are_checked_too(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        checked, built, said = self.update(lambda: self.commit_ours("c.txt", "later\n"))
+        now = git(self.repo, "rev-parse", "drew")
+        self.assertEqual(checked, [now])
+        self.assertNotEqual(built, now)
+        git(self.repo, "merge-base", "--is-ancestor", built, "drew")
+        self.assertEqual((read(f"{self.repo}/b.txt"), read(f"{self.repo}/c.txt")), ("two\n", "later\n"))
+        self.assertIn("are not in this build; --rebuild", said)
+
+    def test_a_clash_made_during_a_build_moves_nothing(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        with self.assertRaisesRegex(self.tool.Stop, r"conflicts in:\n  b\.txt"):
+            self.update(lambda: self.commit_ours("b.txt", "ours too\n"))
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%s", "drew"), "more")
+        self.assertEqual(self.tool.newest("releases", "release.json"), [])
 
     def test_failed_build_moves_nothing(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
@@ -420,6 +442,7 @@ class Swapping(Case):
         place = f"{self.root}/base/releases/r"
         record = self.tool.read_json(f"{place}/release.json")
         self.set(newest_release=lambda: "v0.1.19", is_ancestor=lambda *a: False, merge=lambda tag: "")
+        self.set(catch_up=lambda folder, tag, commit: commit)
         self.set(build=lambda folder, tag: (place, record), take_into_branch=mock.Mock(side_effect=self.tool.Stop("no")))
         with mock.patch("os.nice"), self.assertRaises(self.tool.Stop):
             self.tool.update(False, False)
