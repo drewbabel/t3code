@@ -415,7 +415,7 @@ def build(folder, tag):
     shutil.rmtree(place, ignore_errors=True)
     os.makedirs(place)
     command = [*tools, "node", "scripts/build-desktop-artifact.ts", "--platform", "mac", "--target", "dmg"]
-    command += ["--arch", "arm64", "--output-dir", f"{place}/files"]
+    command += ["--arch", "arm64", "--build-version", tag.removeprefix("v"), "--output-dir", f"{place}/files"]
     logged("build", command, folder, {**env, "T3CODE_MACOS_LOCAL_SIGNING_DIR": SIGNING})
     images = glob.glob(f"{place}/files/*.dmg")
     if len(images) != 1:
