@@ -90,6 +90,7 @@ const RecordOrigin = Schema.Struct({
   type: Schema.optional(Schema.Unknown),
   uuid: Schema.optional(Schema.Unknown),
   parentUuid: Schema.optional(Schema.Unknown),
+  logicalParentUuid: Schema.optional(Schema.Unknown),
   entrypoint: Schema.optional(Schema.Unknown),
   promptSource: Schema.optional(Schema.Unknown),
   turnOrigin: Schema.optional(Schema.Unknown),
@@ -118,7 +119,9 @@ function sentFromTerminal(record: typeof RecordOrigin.Type): boolean | undefined
 type TurnState = boolean | string | undefined;
 
 function readTurn(record: typeof RecordOrigin.Type): TurnState {
-  const { entrypoint, parentUuid, type } = record;
+  const { entrypoint, type } = record;
+  // Compaction names another parent
+  const parentUuid = record.parentUuid ?? record.logicalParentUuid;
   const inherits = entrypoint === "t3-code" || type === undefined;
   const inTerminal = inherits ? sentFromTerminal(record) : false;
   return inTerminal ?? (typeof parentUuid === "string" ? parentUuid : undefined);
