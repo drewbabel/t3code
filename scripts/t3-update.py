@@ -63,6 +63,13 @@ where thread.deleted_at is null and (
   )
 )
 """
+CHATS = """
+select thread_id, updated_at from orchestration_v2_projection_threads
+where deleted_at is null
+  and json_extract(payload_json, '$.lineage.relationshipToParent') is not 'subagent'
+  and json_extract(payload_json, '$.lineage.sideChat') is not 1
+  and json_extract(payload_json, '$.lineage.workflowStep') is not 1
+"""
 
 
 class Stop(Exception):
@@ -783,6 +790,28 @@ def report(started, advice):
         print(f"T3 has not answered for 5 minutes. {advice}")
 
 
+def several(count, thing):
+    return f"{count} {thing}{'' if count == 1 else 's'}"
+
+
+def leaving(place):
+    try:
+        now = dict(read_database(f"{DATA}/{DATABASE}", CHATS))
+        then = dict(read_database(f"{place}/userdata/{DATABASE}", CHATS, unused=True))
+    except sqlite3.Error as problem:
+        return f"the chats made since the install could not be counted ({problem}); all of them would leave T3"
+    made = len(now.keys() - then.keys())
+    changed = sum(now[chat] != then[chat] for chat in now.keys() & then.keys())
+    return f"{several(made, 'chat')} made since the install and what is new in {several(changed, 'older chat')} would leave T3"
+
+
+def agreed(question):
+    try:
+        return input(f"{question} Type yes to go on: ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
 def undo(only_look):
     settle_interrupted()
     if finished := settle_undo():
@@ -795,11 +824,14 @@ def undo(only_look):
     verify(f"{place}/old.app")
     if read_database(f"{place}/userdata/{DATABASE}", "pragma quick_check", unused=True)[0][0] != "ok":
         raise Stop(f"the saved chats in {place} are damaged, so nothing was changed")
+    print(f"{leaving(place)}. They are not deleted: the undo keeps them in {place}, in a folder named replaced- and the time")
     if only_look:
         print(f"{place} is whole and would come back; nothing was changed")
         return
     if inside_app():
         raise Stop("run this in Terminal; inside T3 it would close itself halfway")
+    if not agreed("Bring back the old app and its chats?"):
+        raise Stop("the undo was not confirmed, so nothing was changed")
     refuse_if_busy()
     room_for(database_size() + (4 << 30))
     with no_interruption():
