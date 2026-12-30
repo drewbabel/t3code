@@ -883,15 +883,18 @@ def several(count, thing):
 
 
 def leaving(place):
+    cut_short = os.path.exists(f"{place}/undoing.json")
+    since = "then" if cut_short else "the install"
+    told = "the last undo was cut short after it had put the newer chats aside; " if cut_short else ""
     try:
         now = dict(read_database(f"{DATA}/{DATABASE}", CHATS))
         then = dict(read_database(f"{place}/userdata/{DATABASE}", CHATS, unused=True))
     except sqlite3.Error as problem:
-        return f"the chats made since the install could not be counted ({problem}); all of them would leave T3"
+        return f"{told}the chats made since {since} could not be counted ({problem}); all of them would leave T3"
     made = len(now.keys() - then.keys())
     changed = sum(now[chat] != then[chat] for chat in now.keys() & then.keys())
     newer = f"what is new in {several(changed, 'older chat')}"
-    return f"{several(made, 'chat')} made since the install and {newer} would leave T3"
+    return f"{told}{several(made, 'chat')} made since {since} and {newer} would leave T3"
 
 
 def agreed(question):
