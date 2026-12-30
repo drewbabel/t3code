@@ -11101,7 +11101,7 @@
   "2bcccc63d8bf9734": "Zresetuj kontynuowanie wątków po restartach do domyślnego",
   "648e1a87627b7bf8": "Nie pozwalaj komputerowi przechodzić w tryb uśpienia, gdy agenci pracują, i pozwól mu zasnąć po ich zakończeniu. Zamknięcie pokrywy laptopa nadal go usypia.",
   "6c79046ad1a11f7d": "Zresetuj nieusypianie podczas pracy agentów do domyślnego",
-  "63640cca46e768b9": "Gdy T3 Code jest otwarty, czaty prowadzone w terminalu Claude Code pojawiają się w swoim projekcie i pozostają aktualne. Nie zużywa limitu Claude.",
+  "974c4cbf04ae5ca9": "Czaty prowadzone w terminalu Claude Code pojawiają się w swoim projekcie przy każdym uruchomieniu T3 Code. Otwarcie czatu dodaje jego najnowsze wiadomości z terminala. Nie zużywa limitu Claude.",
   "f0386be416521009": "Zresetuj synchronizację czatów Claude Code z terminala do domyślnej",
   "a468efeb1dea3419": "Sprawdzaj procesy, użycie zasobów i logi w tym środowisku.",
   "87cd79254ab0a7e9": "Sprawdzaj procesy, użycie zasobów i logi w jednym środowisku naraz.",

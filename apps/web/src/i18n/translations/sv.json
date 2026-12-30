@@ -10127,7 +10127,7 @@
   "2bcccc63d8bf9734": "Återställ fortsätt trådar efter omstarter till standard",
   "648e1a87627b7bf8": "Hindra datorn från att gå i viloläge medan agenter arbetar, och låt den vila när de är klara. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "6c79046ad1a11f7d": "Återställ håll vaken medan agenter arbetar till standard",
-  "63640cca46e768b9": "När T3 Code är öppet visas chattar du skriver i Claude Code-terminalen i sitt projekt och hålls uppdaterade. Förbrukar ingen Claude-användning.",
+  "974c4cbf04ae5ca9": "Chattar du skriver i Claude Code-terminalen visas i sitt projekt varje gång T3 Code startar. När du öppnar en chatt läggs dess senaste meddelanden från terminalen till. Förbrukar ingen Claude-användning.",
   "f0386be416521009": "Återställ synkning av Claude Code-chattar från terminalen till standard",
   "a468efeb1dea3419": "Granska processer, resursanvändning och loggar i den här miljön.",
   "87cd79254ab0a7e9": "Granska processer, resursanvändning och loggar i en miljö i taget.",

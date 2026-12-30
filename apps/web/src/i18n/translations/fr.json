@@ -10442,7 +10442,7 @@
   "2bcccc63d8bf9734": "Réinitialiser la reprise des fils après un redémarrage à la valeur par défaut",
   "648e1a87627b7bf8": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent, puis le laisse se mettre en veille quand ils ont terminé. Fermer le capot d’un portable le met quand même en veille.",
   "6c79046ad1a11f7d": "Réinitialiser le maintien en éveil pendant que les agents travaillent à la valeur par défaut",
-  "63640cca46e768b9": "Tant que T3 Code est ouvert, les chats que vous tapez dans le terminal Claude Code apparaissent dans leur projet et restent à jour. Ne consomme aucune utilisation de Claude.",
+  "974c4cbf04ae5ca9": "Les chats que vous tapez dans le terminal Claude Code apparaissent dans leur projet à chaque démarrage de T3 Code. Ouvrir un chat y ajoute ses derniers messages du terminal. Ne consomme aucune utilisation de Claude.",
   "f0386be416521009": "Réinitialiser la synchronisation des chats Claude Code du terminal à la valeur par défaut",
   "a468efeb1dea3419": "Inspectez les processus, l’utilisation des ressources et les journaux de cet environnement.",
   "87cd79254ab0a7e9": "Inspectez les processus, l’utilisation des ressources et les journaux d’un environnement à la fois.",

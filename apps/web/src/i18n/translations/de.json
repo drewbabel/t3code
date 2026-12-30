@@ -10633,7 +10633,7 @@
   "2bcccc63d8bf9734": "Threads nach Neustarts fortsetzen auf Standard zurücksetzen",
   "648e1a87627b7bf8": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten, und ihn danach wieder schlafen lassen. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "6c79046ad1a11f7d": "Wach halten, während Agenten arbeiten auf Standard zurücksetzen",
-  "63640cca46e768b9": "Solange T3 Code geöffnet ist, erscheinen Chats, die du im Claude-Code-Terminal führst, in ihrem Projekt und bleiben aktuell. Verbraucht kein Claude-Kontingent.",
+  "974c4cbf04ae5ca9": "Chats, die du im Claude-Code-Terminal führst, erscheinen bei jedem Start von T3 Code in ihrem Projekt. Beim Öffnen eines Chats kommen seine neuesten Nachrichten aus dem Terminal dazu. Verbraucht kein Claude-Kontingent.",
   "f0386be416521009": "Synchronisierung der Claude-Code-Terminalchats auf Standard zurücksetzen",
   "a468efeb1dea3419": "Prozesse, Ressourcennutzung und Logs in dieser Umgebung untersuchen.",
   "87cd79254ab0a7e9": "Prozesse, Ressourcennutzung und Logs jeweils einer Umgebung untersuchen.",

@@ -2777,7 +2777,7 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["syncClaudeSessions"]}
           {...setting("sync-claude-sessions")}
-          description={gt`While T3 Code is open, chats you type in the Claude Code terminal appear in their project and stay up to date. Uses no Claude usage.`}
+          description={gt`Chats you type in the Claude Code terminal appear in their project each time T3 Code starts. Opening a chat adds its newest terminal messages. Uses no Claude usage.`}
           resetAction={
             settings.syncClaudeSessions !== DEFAULT_UNIFIED_SETTINGS.syncClaudeSessions ? (
               <SettingResetButton

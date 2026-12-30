@@ -9855,7 +9855,7 @@
   "2bcccc63d8bf9734": "Reset continue threads after restarts to default",
   "648e1a87627b7bf8": "Stop the computer from going to sleep while agents are working, and let it sleep once they finish. Closing a laptop lid still puts it to sleep.",
   "6c79046ad1a11f7d": "Reset keep awake while agents work to default",
-  "63640cca46e768b9": "While T3 Code is open, chats you type in the Claude Code terminal appear in their project and stay up to date. Uses no Claude usage.",
+  "974c4cbf04ae5ca9": "Chats you type in the Claude Code terminal appear in their project each time T3 Code starts. Opening a chat adds its newest terminal messages. Uses no Claude usage.",
   "f0386be416521009": "Reset Claude Code terminal chat sync to default",
   "a468efeb1dea3419": "Inspect processes, resource use, and logs on this environment.",
   "87cd79254ab0a7e9": "Inspect processes, resource use, and logs on one environment at a time.",

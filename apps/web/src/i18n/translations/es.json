@@ -10386,7 +10386,7 @@
   "2bcccc63d8bf9734": "Restablecer continuar hilos tras reiniciar al valor predeterminado",
   "648e1a87627b7bf8": "Evita que el equipo entre en reposo mientras los agentes trabajan y deja que lo haga cuando terminen. Cerrar la tapa de un portátil lo pone en reposo igualmente.",
   "6c79046ad1a11f7d": "Restablecer mantener activo mientras los agentes trabajan al valor predeterminado",
-  "63640cca46e768b9": "Mientras T3 Code está abierto, los chats que escribes en la terminal de Claude Code aparecen en su proyecto y se mantienen al día. No consume uso de Claude.",
+  "974c4cbf04ae5ca9": "Los chats que escribes en la terminal de Claude Code aparecen en su proyecto cada vez que se inicia T3 Code. Al abrir un chat se añaden sus mensajes más recientes de la terminal. No consume uso de Claude.",
   "f0386be416521009": "Restablecer la sincronización de chats de terminal de Claude Code al valor predeterminado",
   "a468efeb1dea3419": "Inspecciona los procesos, el uso de recursos y los registros de este entorno.",
   "87cd79254ab0a7e9": "Inspecciona los procesos, el uso de recursos y los registros de un entorno cada vez.",
