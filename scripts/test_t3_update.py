@@ -93,6 +93,13 @@ class Case(unittest.TestCase):
         return out.getvalue()
 
 
+class Starting(Case):
+    def test_an_old_python_is_refused_at_once(self):
+        with mock.patch.object(sys, "version_info", (3, 10, 4)), mock.patch.object(sys, "argv", ["t3-update.py", "--help"]):
+            with self.assertRaisesRegex(SystemExit, "needs Python 3.11 or newer and was started with 3.10.4"):
+                self.quiet(self.tool.main)
+
+
 class Merging(Case):
     def setUp(self):
         super().setUp()
