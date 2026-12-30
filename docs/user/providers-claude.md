@@ -27,6 +27,14 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
+## Terminal chats
+
+Chats you type in the Claude Code terminal appear in their project, and this uses no Claude usage. To turn it off, use **Settings → Maintenance → Sync Claude Code terminal chats**.
+
+- **When T3 Code starts**: It adds every new or changed terminal chat in the background, newest first. A chat you begin in the terminal while T3 Code is open appears at the next start. So do your terminal chats after you turn this on or add a Claude account.
+- **When you open a chat**: It adds what you typed in the terminal since then. A chat that is already open shows new terminal messages after you open it again or send a message.
+- **When you send a message**: It adds the terminal messages first, so your message comes after them.
+
 ## Compact long conversations
 
 - **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.
