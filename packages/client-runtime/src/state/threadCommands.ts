@@ -216,20 +216,30 @@ export function createThreadEnvironmentAtoms<R, E>(
     ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
   });
 
-  const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
-    if (confirmSessionInUse === undefined) return yield* sendTurn(input);
-    return yield* sendTurn({ ...input, allowSessionInUse: false }).pipe(
-      Effect.catch((error) => {
-        const place = sessionInUsePlace(error);
-        if (place === null) return Effect.fail(error);
-        return Effect.promise(() => confirmSessionInUse(place)).pipe(
-          Effect.flatMap((confirmed) =>
-            confirmed ? sendTurn({ ...input, allowSessionInUse: true }) : Effect.fail(error),
-          ),
-        );
-      }),
-    );
-  });
+  const sendInOrder = threadCommand("start-turn", sendTurn);
+  // Asks outside the thread's queue, so Stop and approvals never wait for the answer.
+  const startTurn: typeof sendInOrder =
+    confirmSessionInUse === undefined
+      ? sendInOrder
+      : {
+          label: sendInOrder.label,
+          run: (registry, target) => {
+            const send = (allowSessionInUse: boolean) =>
+              sendInOrder.run(registry, {
+                ...target,
+                input: { ...target.input, allowSessionInUse },
+              });
+            return send(false).pipe(
+              Effect.catch((error) => {
+                const place = sessionInUsePlace(error);
+                if (place === null) return Effect.fail(error);
+                return Effect.promise(() => confirmSessionInUse(place)).pipe(
+                  Effect.flatMap((confirmed) => (confirmed ? send(true) : Effect.fail(error))),
+                );
+              }),
+            );
+          },
+        };
 
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
@@ -376,7 +386,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
-    startTurn: threadCommand("start-turn", startTurn),
+    startTurn,
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),
