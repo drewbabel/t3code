@@ -68,7 +68,9 @@ Join modifiers and keys with `+` (`mod`, `cmd`/`meta`, `ctrl`/`control`, `alt`/`
 
 ### When conditions
 
-Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+Available context keys: `terminalFocus`, `terminalOpen`, `previewFocus`, `previewOpen`, `rightPanelOpen`, `modelPickerOpen`, `usagePageOpen`, `composerFocus`, `draftThreadRoute`, `turnRunning`, `threadWorking`, `composerEmpty`, `editableFocus`, `isMac`, `isWeb`, `isDesktop`. Unknown keys evaluate to `false`.
+
+`threadWorking` is true while the open thread counts as working in the sidebar, even after its reply ends if its agents still run. A thread that needs your answer or approval is not working. Only the open thread's own commands, such as `thread.settle`, and the new-thread and preview commands, such as `chat.newLocal`, can use it. For other commands, such as `thread.next`, it is always `false`, so a rule that requires it never matches.
 
 Combine with `!`, `&&`, `||`, and parentheses:
 
@@ -81,6 +83,8 @@ Combine with `!`, `&&`, `||`, and parentheses:
 ## Precedence
 
 The last matching rule in `keybindings.json` wins, even across different commands. Place more specific rules after general ones.
+
+Your rules for a command replace all of its default keys. To keep a default key, add a rule for it too.
 
 ## Commands with special behavior
 
