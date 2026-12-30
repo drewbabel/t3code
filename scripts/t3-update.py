@@ -270,6 +270,12 @@ def must_fit(commit):
             reason = done.stderr.strip()[-400:]
             raise Stop(f"{BRANCH} could not move to the merge; it and the installed app are unchanged: {reason}")
         return
+    for mark, step in (("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick")):
+        if git(REPO, "rev-parse", "--verify", "--quiet", mark, ok=False).returncode == 0:
+            raise Stop(
+                f"a {step} in {REPO} is not finished; commit or abort it, then run this script again. "
+                f"The branch {BRANCH} and the installed app are unchanged."
+            )
     changed = git(REPO, "diff", "--name-only", "--no-renames", "-z", BRANCH, commit).stdout.split("\0")
     listed = git(REPO, "status", "--porcelain", "--no-renames", "--untracked-files=all", "-z").stdout.split("\0")
     if names := sorted(set(changed) & {entry[3:] for entry in listed if entry}):
