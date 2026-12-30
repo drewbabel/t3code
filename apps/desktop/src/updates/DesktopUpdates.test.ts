@@ -118,10 +118,13 @@ describe("DesktopUpdates", () => {
   });
 
   it.effect.each([
-    ["the release feed", {}],
+    ["a local build", { packageJson: LOCAL_BUILD_PACKAGE }],
+    ["a build whose package file cannot be read", { packageJson: null }],
+    ["a build whose package file cannot be decoded", { packageJson: '{"t3codeLocalBuild":' }],
     [
-      "a managed feed",
+      "a local build on a managed feed",
       {
+        packageJson: LOCAL_BUILD_PACKAGE,
         policy: {
           ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
           feedUrl: "https://updates.example.com",
@@ -129,10 +132,9 @@ describe("DesktopUpdates", () => {
         },
       },
     ],
-  ] as const)("reports a release from %s to a local build without installing it", ([, options]) => {
+  ] as const)("reports a release to %s without installing it", ([, options]) => {
     const harness = makeHarness({
       ...options,
-      packageJson: LOCAL_BUILD_PACKAGE,
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
       downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
     });
@@ -160,6 +162,57 @@ describe("DesktopUpdates", () => {
         assert.isFalse(yield* Ref.get(desktop.quitting));
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("follows the nightly track in a local build without installing it", () => {
+    let version = "1.2.4-nightly.20261213.1";
+    const harness = makeHarness({
+      packageJson: LOCAL_BUILD_PACKAGE,
+      savedChannel: "nightly",
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* TestClock.adjust("15 seconds");
+        const offer = yield* updates.getState;
+        assert.equal(offer.status, "manual");
+        assert.equal(offer.channel, "nightly");
+        assert.equal(offer.availableVersion, version);
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.installPrepared(version)).accepted);
+
+        // A reviewed track switch lets other builds move to an older release of the new track.
+        version = "1.2.2-nightly.20261201.1";
+        const switched = yield* updates.setChannel("nightly", { minimumVersion: version });
+        assert.equal(switched.status, "up-to-date");
+        assert.isTrue(switched.localBuild);
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.install).accepted);
+
+        assert.deepEqual(harness.checkAllowedDowngrade, [false, false]);
+        assert.equal(harness.downloadCount(), 0);
+        assert.deepEqual(harness.installSteps, []);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect.each([
+    ["win32", {}],
+    ["linux", { packageType: "deb", dpkgSearchFinds: true }],
+  ] as const)("installs on %s whatever its package file holds", ([platform, options]) => {
+    const harness = makeHarness({ ...options, platform, packageJson: null });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+        assert.isTrue(state.enabled);
+        assert.isUndefined(state.localBuild);
+      }),
+    ).pipe(Effect.provide(harness.layer));
   });
 
   it.effect("clears a local build's notice once it runs the release", () => {
