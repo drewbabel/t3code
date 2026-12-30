@@ -64,6 +64,7 @@ import {
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1053,12 +1054,17 @@ const make = Effect.gen(function* () {
   };
 
   const sessionSync = yield* ClaudeSessionSync;
+  const sendSyncs = yield* KeyedLock.make<ThreadId>();
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
       // Terminal messages come first
       Effect.andThen(
-        command.type === "message.dispatch" ? sessionSync.finish(command.threadId) : Effect.void,
+        command.type === "message.dispatch"
+          ? sendSyncs.withLock(command.threadId, sessionSync.finish(command.threadId))
+          : command.type === "thread.stop" || command.type === "run.interrupt"
+            ? sendSyncs.withLock(command.threadId, Effect.void)
+            : Effect.void,
       ),
       Effect.andThen(orchestrator.dispatch(command)),
     );
