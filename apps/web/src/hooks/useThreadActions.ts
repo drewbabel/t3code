@@ -320,6 +320,8 @@ export function useMarkThreadVisited() {
 // These Undos restore a thread's place in the list, which archiving or deleting it ends.
 const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
 
+let lastSettledOpenKey: string | null = null;
+
 function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
   for (const kind of kinds) ThreadUndo.invalidate(kind, scopedThreadKey(target));
 }
@@ -464,6 +466,19 @@ export function useThreadActions() {
     const currentRouteParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
     return resolveThreadRouteRef(currentRouteParams);
   };
+  const isThreadOpen = (target: ScopedThreadRef) => {
+    const current = getCurrentRouteThreadRef();
+    return current?.threadId === target.threadId && current.environmentId === target.environmentId;
+  };
+  const reopenThread = async (target: ScopedThreadRef, requestingRouteHref: string) => {
+    if (router.state.location.href !== requestingRouteHref) return AsyncResult.success(undefined);
+    return settlePromise(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(target),
+      }),
+    );
+  };
 
   const unarchiveThread = async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
     ThreadUndo.invalidate("archive", scopedThreadKey(target));
@@ -479,13 +494,7 @@ export function useThreadActions() {
     if (opts.navigate) {
       // The reply arrives before the shell stream, and the route sends an unlisted thread home.
       await waitForThreadShell(target);
-      if (router.state.location.href !== requestingRouteHref) return result;
-      return settlePromise(() =>
-        router.navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(target),
-        }),
-      );
+      return reopenThread(target, requestingRouteHref);
     }
     return result;
   };
@@ -505,10 +514,7 @@ export function useThreadActions() {
       );
     }
 
-    const currentRouteThreadRef = getCurrentRouteThreadRef();
-    const shouldNavigateToDraft =
-      currentRouteThreadRef?.threadId === threadRef.threadId &&
-      currentRouteThreadRef.environmentId === threadRef.environmentId;
+    const shouldNavigateToDraft = isThreadOpen(threadRef);
     let navigatedDuringArchive = false;
     // The missing-thread redirect can replace this entry before the reply arrives; any other
     // history action while the archive is pending is the user's own choice, which must win.
@@ -1048,6 +1054,9 @@ export function useThreadActions() {
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
+    const targetKey = scopedThreadKey(target);
+    const wasOpen = isThreadOpen(target);
+    if (wasOpen) lastSettledOpenKey = targetKey;
     // An older unpin/snooze Undo would re-pin or re-snooze, and the server
     // treats either as a promotion that un-settles; settling supersedes them.
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
@@ -1067,7 +1076,14 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Settled",
       claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
+      undo: async () => {
+        const requestingRouteHref = router.state.location.href;
+        const undone = await runUndoPlan(target, undoPlan);
+        if (undone._tag !== "Success" || !wasOpen || lastSettledOpenKey !== targetKey) {
+          return undone;
+        }
+        return reopenThread(target, requestingRouteHref);
+      },
       failureTitle: msg("Failed to undo settle"),
     });
     return result;
