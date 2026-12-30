@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -357,4 +358,48 @@ it("leaves the selection alone when there is no favorite or no account to move t
     expect.stringMatching(/ is unavailable in this thread\./),
   ]);
   await expect.element(page.getByRole("status")).toHaveTextContent("claudeAgent opus low");
+});
+
+it("does not cycle to Antigravity's default model, which the picker leaves out", async () => {
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const slugs = [ANTIGRAVITY_DEFAULT_MODEL, "gemini-flash", "gemini-pro"];
+  const statuses: ServerProvider[] = [
+    {
+      ...providers[0]!,
+      instanceId: antigravity,
+      driver: ProviderDriverKind.make("antigravity"),
+      models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: {} })),
+    },
+  ];
+  const [entry] = deriveProviderInstanceEntries(statuses);
+  mocks.favorites = slugs.map((model) => ({ provider: antigravity, model }));
+  const onProviderModelSelect = vi.fn();
+  function Keys() {
+    const { cycleFavoriteModel } = useComposerModelCycle({
+      disabled: false,
+      environmentId,
+      settings: DEFAULT_UNIFIED_SETTINGS,
+      providerStatuses: statuses,
+      instanceEntries: [entry!],
+      modelOptionsByInstance: new Map([
+        [antigravity, getAppModelOptionsForInstance(DEFAULT_UNIFIED_SETTINGS, entry!)],
+      ]),
+      selection: createModelSelection(antigravity, "gemini-pro"),
+      reportedSelection: null,
+      lockedProvider: null,
+      lockedContinuationGroupKey: null,
+      getModelDisabledReason: () => null,
+      onProviderModelSelect,
+      clearMultipleModels: () => {},
+    });
+    return (
+      <button type="button" onClick={cycleFavoriteModel}>
+        Next model
+      </button>
+    );
+  }
+  await using _screen = await render(<Keys />);
+  await page.getByRole("button", { name: "Next model" }).click();
+
+  expect(onProviderModelSelect.mock.calls.map(([, model]) => model)).toEqual(["gemini-flash"]);
 });
