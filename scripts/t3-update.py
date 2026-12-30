@@ -494,6 +494,16 @@ def must_be_unchanged(folder, commit):
         raise Stop(f"{folder} changed during the build, so the build is not used")
 
 
+def catch_up(folder, tag, commit):
+    while not is_ancestor(REPO, commit, BRANCH) and not is_ancestor(REPO, BRANCH, commit):
+        print(f"{BRANCH} has new commits since the build began; they are merged and checked now", flush=True)
+        merge(tag)
+        commit = head(folder)
+        check(folder, tag, *prepare(folder))
+        must_be_unchanged(folder, commit)
+    return commit
+
+
 def take_into_branch(commit):
     if is_ancestor(REPO, commit, BRANCH):
         return
@@ -515,13 +525,17 @@ def update(rebuild, only_look):
         print(f"{tag} would be merged into {BRANCH}, checked and built; only the tag was fetched")
         return
     os.nice(15)
-    place, record = build(merge(tag), tag)
+    folder = merge(tag)
+    place, record = build(folder, tag)
+    commit = catch_up(folder, tag, record["commit"])
     write_json(f"{place}/release.json", record)
     try:
-        take_into_branch(record["commit"])
+        take_into_branch(commit)
     except BaseException:
         os.remove(f"{place}/release.json")
         raise
+    if commit != record["commit"]:
+        print(f"the commits {BRANCH} gained meanwhile are not in this build; --rebuild makes one with them")
     print(f"built and checked. Install it from Terminal with: {os.path.abspath(__file__)} --install")
 
 
