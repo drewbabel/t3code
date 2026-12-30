@@ -143,16 +143,19 @@ class Merging(Case):
     def test_a_dry_run_lists_clashes_with_our_commits(self):
         odd = "docs/[id] \u00e9.txt"
         self.commit_ours(odd, "ours\n")
+        write(f"{self.repo}/z.txt", "ours\n")
+        git(self.repo, "add", "z.txt")
+        git(self.repo, "commit", "--amend", "--no-edit")
         self.release({"b.txt": "two\n"}, "v0.1.19")
         day = git(self.up, "log", "-1", "--format=%cs")
         last = "it would be merged into drew, checked and built; only the tag was fetched"
         first = f"v0.1.19 ({day}), the newest T3 Code release, adds 1 upstream commit to drew"
         self.assertEqual(self.look(), [first, "no clashes", last])
-        self.release({"a.txt": "theirs\n", odd: "theirs\n"}, "v0.1.20")
+        self.release({"a.txt": "theirs\n", odd: "theirs\n", "z.txt": "theirs\n"}, "v0.1.20")
         ours, more = git(self.repo, "log", "--format=%h %s", "-2", "drew").splitlines()[::-1]
         listed = [
-            "clashes in 2 files, each with the commits on drew that touched it:",
-            *("  a.txt", f"    {ours}", f"  {odd}", f"    {more}"),
+            "clashes in 3 files, each with the commits on drew that touched it:",
+            *("  a.txt", f"    {ours}", f"  {odd}", "  z.txt", f"    {more}"),
         ]
         first = f"v0.1.20 ({day}), the newest T3 Code release, adds 2 upstream commits to drew"
         self.assertEqual(self.look(), [first, *listed, last])
