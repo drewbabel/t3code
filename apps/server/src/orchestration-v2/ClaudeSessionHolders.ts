@@ -121,7 +121,11 @@ export const make = Effect.gen(function* () {
       }
       return undefined;
     },
-    Effect.orElseSucceed((): ClaudeSessionHolder | undefined => undefined),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not check whether a chat is open elsewhere", { cause }).pipe(
+        Effect.as<ClaudeSessionHolder | undefined>(undefined),
+      ),
+    ),
   );
 });
 
