@@ -3,6 +3,7 @@ import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { MenuShortcut } from "./ui/menu";
 
 export function ShortcutHint({
   command,
@@ -16,5 +17,5 @@ export function ShortcutHint({
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcutLabel = shortcutLabelForCommand(keybindings, command, { context });
   if (!shortcutLabel) return null;
-  return dot ? ` · ${shortcutLabel}` : ` (${shortcutLabel})`;
+  return <MenuShortcut>{dot ? ` · ${shortcutLabel}` : ` (${shortcutLabel})`}</MenuShortcut>;
 }
