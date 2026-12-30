@@ -81,6 +81,7 @@ export const make = Effect.gen(function* () {
 
   // `ps` prints the parent and the start time, which Claude Code records the same way on macOS.
   const isLiveElsewhere = Effect.fnUntraced(function* (pid: number, procStart: string) {
+    if (platform === "win32") return false;
     const { code, stdout } = yield* processRunner.run({
       command: "ps",
       args: ["-o", "ppid=,lstart=", "-p", String(pid)],
