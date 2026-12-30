@@ -518,6 +518,25 @@ class Swapping(Case):
         done = subprocess.run(call, capture_output=True, text=True)
         self.assertEqual(done.returncode, 9, done.stderr)
 
+    def test_the_copy_of_a_killed_install_goes_once_settled(self):
+        self.chats.close()
+        unfinished = f"{self.root}/base/unfinished"
+        write(f"{unfinished}/replaced-x/userdata/statev2.sqlite", "chats put aside by an undo")
+        for action, wanted in ((self.tool.undo, "nothing to undo"), (self.tool.install, None)):
+            self.killed("install", "must_be_closed", 0)
+            self.assertEqual((len(os.listdir(unfinished)), self.which()), (2, "old"))
+            write(f"{self.root}/base/saved/x/pending.json", "damaged")
+            with self.assertRaises(ValueError):
+                action(False)
+            shutil.rmtree(f"{self.root}/base/saved/x")
+            with contextlib.suppress(self.tool.Stop):
+                self.quiet(action, True)
+            self.assertEqual(len(os.listdir(unfinished)), 2)
+            with self.assertRaisesRegex(self.tool.Stop, wanted) if wanted else contextlib.nullcontext():
+                self.quiet(action, False)
+            self.assertEqual(os.listdir(unfinished), ["replaced-x"])
+        self.assertEqual((self.which(), self.titles()), ("new", ["before"]))
+
     def replaced(self, place):
         return [f"{place}/{name}" for name in os.listdir(place) if name.startswith("replaced-")]
 
