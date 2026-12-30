@@ -448,6 +448,7 @@ import {
   hasDismissedResumeCompaction,
   keptProviderTurns,
   latestProviderTurnTokenUsage,
+  newConversationContextWindow,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/client-runtime/state/context-window";
 import { MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME } from "./chat/draftHeroTransition";
@@ -1684,11 +1685,11 @@ export default function ChatView(props: ChatViewProps) {
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;
   const activeProviderStatus = selectedProviderEntry?.snapshot ?? null;
-  const activeUsageModel =
-    [
-      composerModelSelectionApplies ? composerSelectedModelSelection : null,
-      activeThread?.modelSelection,
-    ].find((selection) => selection?.instanceId === activeProviderInstanceId)?.model ?? null;
+  const activeUsageSelection = [
+    composerModelSelectionApplies ? composerSelectedModelSelection : null,
+    activeThread?.modelSelection,
+  ].find((selection) => selection?.instanceId === activeProviderInstanceId);
+  const activeUsageModel = activeUsageSelection?.model ?? null;
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
@@ -1853,6 +1854,15 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadLiveTokenUsage,
     activeProviderThread,
   );
+  const newConversationSelection = activeUsageSelection ?? draftModelResolution?.selection;
+  const newContextWindow =
+    activeThread && !threadDetailLoading && activeMessageCount <= 1
+      ? newConversationContextWindow(
+          activeProviderStatus?.models.find(({ slug }) => slug === newConversationSelection?.model),
+          newConversationSelection?.options,
+          activeThread.createdAt,
+        )
+      : null;
   const shellBackgroundTasks = shellPendingBackgroundTasks(serverThreadShell);
   const projectedBackgroundTasks = useThreadStructureValue(
     shellBackgroundTasks === null ? routeThreadDetailRef : null,
@@ -4931,7 +4941,9 @@ export default function ChatView(props: ChatViewProps) {
                     providerInstanceId: activeProviderInstanceId,
                     model: activeUsageModel,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
-                    contextWindow: contextWindowIsSelectedProviders ? activeContextWindow : null,
+                    contextWindow:
+                      (contextWindowIsSelectedProviders ? activeContextWindow : null) ??
+                      newContextWindow,
                   }}
                   taskList={detailsTaskList}
                 />

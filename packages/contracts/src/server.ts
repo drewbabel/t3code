@@ -109,6 +109,9 @@ export const ServerProviderModel = Schema.Struct({
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsAudioInput: Schema.optional(Schema.Boolean),
   capabilities: Schema.NullOr(ModelCapabilities),
+  contextWindowTokens: Schema.optional(
+    Schema.Union([Schema.Number, Schema.Record(TrimmedNonEmptyString, Schema.Number)]),
+  ),
 });
 export type ServerProviderModel = typeof ServerProviderModel.Type;
 

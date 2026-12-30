@@ -5,13 +5,14 @@ import type {
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/settings";
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   isClaudeResumeCompactionQuestion,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
+import { getProviderOptionCurrentValue, getProviderOptionDescriptors } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
@@ -255,6 +256,26 @@ export function deriveLatestContextWindowSnapshot(
   }
 
   return null;
+}
+
+export function newConversationContextWindow(
+  model: Pick<ServerProviderModel, "capabilities" | "contextWindowTokens"> | undefined,
+  options: ModelSelection["options"],
+  updatedAt: string,
+): ContextWindowSnapshot | null {
+  let maxTokens = model?.contextWindowTokens;
+  if (typeof maxTokens === "object") {
+    const choice = getProviderOptionCurrentValue(
+      getProviderOptionDescriptors({
+        caps: model?.capabilities ?? {},
+        selections: options,
+      }).find((descriptor) => descriptor.id === "contextWindow"),
+    );
+    maxTokens = typeof choice === "string" ? maxTokens[choice] : undefined;
+  }
+  return maxTokens === undefined
+    ? null
+    : deriveLatestContextWindowSnapshot([], { usedTokens: 0, maxTokens, updatedAt });
 }
 
 export function hasDismissedResumeCompaction(
