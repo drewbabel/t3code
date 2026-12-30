@@ -418,6 +418,92 @@ it.effect.each([true, false])(
     }),
 );
 
+it.effect.each([true, false])(
+  "holds later sends, and not Stop, until a chat open elsewhere is answered (%s)",
+  (confirmed) =>
+    Effect.gen(function* () {
+      const asked: Array<OrchestrationV2SessionPlace> = [];
+      const answer = Promise.withResolvers<boolean>();
+      const h = yield* makeHarness({
+        confirmSessionInUse: (place) => {
+          asked.push(place);
+          return answer.promise;
+        },
+      });
+      const send = (messageId: string) =>
+        Effect.forkChild(
+          Effect.exit(
+            h.commands.startTurn.run(h.registry, {
+              environmentId: ENVIRONMENT_ID,
+              input: {
+                threadId: THREAD_ID,
+                message: {
+                  messageId: MessageId.make(messageId),
+                  role: "user",
+                  text: "Continue",
+                  attachments: [],
+                },
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                dispatchMode: "start",
+              },
+            }),
+          ),
+          { startImmediately: true },
+        );
+      const stop = (runId: string) =>
+        Effect.forkChild(
+          h.commands.interruptTurn.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, runId: RunId.make(runId) },
+          }),
+          { startImmediately: true },
+        );
+      const sent: Array<unknown> = [];
+      const accept = Effect.gen(function* () {
+        const { command, reply } = yield* Queue.take(h.requests);
+        sent.push(
+          command.type === "message.dispatch"
+            ? [command.messageId, command.allowSessionInUse]
+            : command.type,
+        );
+        yield* Deferred.succeed(reply, { sequence: sent.length });
+      });
+
+      const first = yield* send("A");
+      const refused = yield* Queue.take(h.requests);
+      // One send is in the queue when the question opens, and one arrives while it is open.
+      const second = yield* send("B");
+      yield* Deferred.fail(
+        refused.reply,
+        new OrchestrationV2DispatchCommandError({
+          commandId: CommandId.make("refused"),
+          commandType: "message.dispatch",
+          message: "Not sent",
+          code: ORCHESTRATION_V2_SESSION_IN_USE_CODE,
+          openIn: "terminal",
+        }),
+      );
+      yield* Effect.andThen(stop("one"), accept);
+      const third = yield* send("C");
+      yield* Effect.andThen(stop("two"), accept);
+      answer.resolve(confirmed);
+      yield* Effect.replicateEffect(accept, confirmed ? 3 : 2);
+
+      expect(sent).toEqual([
+        "run.interrupt",
+        "run.interrupt",
+        ...(confirmed ? [["A", true]] : []),
+        ["B", false],
+        ["C", false],
+      ]);
+      expect((yield* Fiber.join(first))._tag).toBe(confirmed ? "Success" : "Failure");
+      expect((yield* Fiber.join(second))._tag).toBe("Success");
+      expect((yield* Fiber.join(third))._tag).toBe("Success");
+      expect(asked).toEqual(["terminal"]);
+    }),
+);
+
 describe("history loading", () => {
   it.effect("sends a message on the thread while earlier history is loading", () =>
     Effect.gen(function* () {
