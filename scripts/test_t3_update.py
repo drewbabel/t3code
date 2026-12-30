@@ -311,6 +311,65 @@ class Merging(Case):
         for path in (env["HOME"], env["TMPDIR"]):
             self.assertNotIn("/.", path)
 
+    def check_with(self, failed, steps, passes_alone, count=None, extra=""):
+        fake = f"{self.root}/tools.py"
+        lines = [f"\x1b[41m FAIL \x1b[49m |t3| {name}" for name in failed]
+        files = len({name.split(" ")[0] for name in failed})
+        parts = ["> vp check  pass  1.0s", "fine", "", "> vp test (9 files)  FAIL  2.0s", *lines]
+        parts += [f" Test Files  {files if count is None else count} failed | 1 passed (9)", extra, ""]
+        parts += ["> vp react compiler (2 files)  pass  1.0s", "", "check:changed summary", *steps]
+        write(f"{self.root}/said.txt", "\n".join(parts) + "\n")
+        code = (
+            "import sys\n"
+            f"open({self.root + '/calls'!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"if sys.argv[1] == 'node': print(open({self.root + '/said.txt'!r}).read())\n"
+            f"sys.exit(sys.argv[1] == 'node' or sys.argv[-1] not in {passes_alone!r})\n"
+        )
+        write(fake, code)
+        write(f"{self.root}/calls", "")
+        out, stopped = io.StringIO(), None
+        with contextlib.redirect_stdout(out):
+            try:
+                self.tool.check(self.repo, "v0.1.18", dict(os.environ), [sys.executable, fake])
+            except self.tool.Stop as reason:
+                stopped = str(reason)
+        return out.getvalue(), stopped, read(f"{self.root}/calls").splitlines()[1:]
+
+    def test_a_failed_test_gets_one_more_run_alone(self):
+        for name in ("apps/server/src/a.test.ts", "apps/web/src/b.test.tsx"):
+            self.commit_ours(name, "test\n")
+        a, b = "apps/server/src/a.test.ts", "apps/web/src/b.test.tsx"
+        failed = ["src/a.test.ts > group > one", "src/a.test.ts > two", "src/b.test.tsx [ src/b.test.tsx ]"]
+        only = ["  pass  check  1.0s", "  FAIL  test (9 files)  2.0s"]
+        said, stopped, calls = self.check_with(failed, only, [a, b])
+        self.assertEqual((stopped, calls), (None, [f"vp test run {a}", f"vp test run {b}"]))
+        wanted = [f"  {a}: group > one", f"  {a}: two", f"  {b}: the whole file"]
+        self.assertEqual(said.splitlines()[-4:][1:], wanted)
+        self.assertIn("passed only in a second run", said.splitlines()[-4])
+        said, stopped, calls = self.check_with(failed, only, [a])
+        self.assertIn("checks-again-2 failed, nothing was installed", stopped)
+        self.assertEqual((len(calls), "checks: passed" in said), (2, False))
+
+    def test_other_failures_get_no_second_run(self):
+        a = "apps/server/src/a.test.ts"
+        self.commit_ours(a, "test\n")
+        failed, only = ["src/a.test.ts > one"], ["  FAIL  test (9 files)  2.0s"]
+        for case in (
+            {"steps": [*only, "  FAIL  check  1.0s"]},
+            {"steps": [*only, "  TIMEOUT  knip  killed after 3600s"]},
+            {"steps": ["  TIMEOUT  test (9 files)  killed after 3600s"]},
+            {"steps": ["  FAIL  react compiler (2 files)  1.0s"]},
+            {"steps": only, "count": 2},
+            {"steps": only, "extra": "     Errors  1 error"},
+            {"steps": only, "failed": ["src/gone.test.ts > one"]},
+            {"steps": only, "failed": []},
+            {"steps": []},
+        ):
+            with self.subTest(case=case):
+                _, stopped, calls = self.check_with(**{"failed": failed, "passes_alone": [a], **case})
+                self.assertIn("checks failed, nothing was installed", stopped or "")
+                self.assertEqual(calls, [])
+
     def test_a_build_that_would_not_only_notify_is_refused(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
