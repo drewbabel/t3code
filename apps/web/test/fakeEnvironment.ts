@@ -259,6 +259,7 @@ export interface FakeThread {
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
+  readonly forkedFrom?: OrchestrationV2ThreadShell["forkedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
@@ -320,7 +321,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
       relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
       ...(thread.sideChatOf ? { sideChat: true } : {}),
     },
-    forkedFrom: null,
+    forkedFrom: thread.forkedFrom ?? null,
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
@@ -368,7 +369,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
-      forkedFrom: null,
+      forkedFrom: shell.forkedFrom,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),
       ...(shell.delegatedFrom === undefined ? {} : { delegatedFrom: shell.delegatedFrom }),
       createdBy: shell.createdBy,

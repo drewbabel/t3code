@@ -1995,6 +1995,62 @@ it("the context meter starts at zero of the chosen model's window before any mes
   await expect.element(page.getByText("0 / 200k", { exact: true })).toBeVisible();
 });
 
+it("the context meter does not claim an empty window once a chat has a message", async () => {
+  const thread = threadWithHistory("thread-context-meter-started", 1, {
+    instanceId: CLAUDE,
+    model: "claude-opus-4-6",
+  });
+  const models = CLAUDE_PROVIDER.models.map((model) => ({
+    ...model,
+    contextWindowTokens: 1_000_000,
+  }));
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [{ ...CLAUDE_PROVIDER, models }],
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, () =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      threadDetailsItems: { context: true },
+    }),
+  );
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByText("Local checkout", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("0 / 1m", { exact: true })).not.toBeInTheDocument();
+});
+
+it("the context meter does not claim an empty window for a side chat without messages", async () => {
+  const parentId = ThreadId.make("thread-context-meter-parent");
+  const thread = {
+    ...threadWithHistory("thread-context-meter-side-chat", 0, {
+      instanceId: CLAUDE,
+      model: "claude-opus-4-6",
+    }),
+    forkedFrom: { type: "run" as const, threadId: parentId, runId: RunId.make("run-parent") },
+  };
+  const models = CLAUDE_PROVIDER.models.map((model) => ({
+    ...model,
+    contextWindowTokens: 1_000_000,
+  }));
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [{ ...CLAUDE_PROVIDER, models }],
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`, () =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      threadDetailsItems: { context: true },
+    }),
+  );
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByText("Current checkout", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("0 / 1m", { exact: true })).not.toBeInTheDocument();
+});
+
 it("the terminal shortcut works while the thread details are open, but not under a menu", async () => {
   const thread = threadWithHistory("thread-terminal-over-details", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
