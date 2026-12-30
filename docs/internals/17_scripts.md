@@ -24,7 +24,7 @@ Repository and package scripts are written in TypeScript with Effect and `effect
 
 Workflow helpers in `.github/scripts/*.cjs` and thin bootstrap shims that run before dependencies exist (such as `scripts/install.sh` / `scripts/install.ps1` and the zero-dependency `scripts/npm-launcher/t3.mjs`) and e2e test files under `scripts/scenarios/` (which run under the `e2e` runner) do not use `effect/cli`.
 
-An app signed by `scripts/sign-macos-local.ts` shows the usual update notices when a newer T3 Code release is out, but never downloads or installs it, because the release would replace the fork's changes. `scripts/t3-update.py` updates it instead. The build marks such an app with `t3codeLocalBuild` in its `package.json`.
+An app signed by `scripts/sign-macos-local.ts` shows the usual update notices when a newer T3 Code release is out, but never downloads or installs it, because the release would replace the fork's changes. `scripts/t3-update.py` updates it instead. The build marks such an app with `t3codeLocalBuild` in its `package.json`. The script refuses a new build that lacks the mark or `app-update.yml`. The installed app and the saved ones are not held to this, because an app from before the mark must still be replaceable and restorable.
 
 `scripts/t3-update.py` is Python because it merges a new release before that release's dependencies are installed, and swaps the app and its SQLite data while T3 is closed. It uses only the standard library of Python 3.11 or newer. Its tests are in `scripts/test_t3_update.py`.
 
