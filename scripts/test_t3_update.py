@@ -179,6 +179,20 @@ class Merging(Case):
         self.quiet(self.tool.build, folder, tag)
         return calls
 
+    def update(self, during):
+        calls, place = [], f"{self.root}/base/releases/r"
+        os.makedirs(place)
+
+        def build(folder, tag):
+            during()
+            return place, {"tag": tag, "commit": git(folder, "rev-parse", "HEAD"), "built": 1}
+
+        self.set(build=build, prepare=lambda folder: ({}, []))
+        self.set(check=lambda folder, *args: calls.append(git(folder, "rev-parse", "HEAD")))
+        with mock.patch("os.nice"):
+            said = self.quiet(self.tool.update, False, False)
+        return calls, self.tool.read_json(f"{place}/release.json")["commit"], said
+
     def test_a_build_carries_the_version_of_the_release(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
@@ -211,6 +225,30 @@ class Merging(Case):
             reused("v0.1.20", None)
         self.assertEqual(reused("v0.1.20", "/bin/cargo"), (False, "built from two"))
         self.assertEqual(reused("v0.1.20", None), (True, "built from two"))
+
+    def test_edits_in_the_way_stop_before_the_build(self):
+        self.release({"b.txt": "two\n", "new.txt": "two\n"}, "v0.1.19")
+        write(f"{self.repo}/a.txt", "an edit the merge leaves alone\n")
+        write(f"{self.repo}/b.txt", "an edit in the way\n")
+        write(f"{self.repo}/new.txt", "an untracked file in the way\n")
+        with self.assertRaisesRegex(self.tool.Stop, r"uncommitted edits in .*:\n  b\.txt\n  new\.txt\nCommit"):
+            self.tool.merge(self.tool.newest_release())
+        git(self.repo, "checkout", "b.txt")
+        os.remove(f"{self.repo}/new.txt")
+        self.assertEqual(self.update(lambda: None)[0], [])
+        self.assertEqual(read(f"{self.repo}/a.txt"), "an edit the merge leaves alone\n")
+        self.assertEqual(read(f"{self.repo}/b.txt"), "two\n")
+
+    def test_a_branch_open_elsewhere_stops_before_the_build(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        git(self.repo, "switch", "--detach")
+        git(self.repo, "worktree", "add", f"{self.root}/elsewhere", "drew")
+        tag = self.tool.newest_release()
+        with self.assertRaisesRegex(self.tool.Stop, "could not move to the merge"):
+            self.tool.merge(tag)
+        git(self.repo, "worktree", "remove", f"{self.root}/elsewhere")
+        self.update(lambda: None)
+        self.assertEqual(git(self.repo, "show", "drew:b.txt"), "two")
 
     def test_failed_build_moves_nothing(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
