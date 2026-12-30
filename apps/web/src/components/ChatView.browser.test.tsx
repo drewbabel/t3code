@@ -37,7 +37,10 @@ import {
   HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -68,7 +71,7 @@ import {
   readVoiceRecording,
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { isRightPanelOpen, useRightPanelStore } from "~/rightPanelStore";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -166,6 +169,26 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     },
   };
 });
+
+const navigateHistory = vi.hoisted(() => vi.fn());
+vi.mock(import("~/navigationHistory"), async (original) => ({
+  ...(await original()),
+  navigateHistory,
+}));
+
+function pressCtrlAlt(key: string, view: Window = window) {
+  const { KeyboardEvent } = view as typeof window;
+  view.document.activeElement?.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key,
+      code: `Key${key.toUpperCase()}`,
+      ctrlKey: true,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
@@ -1011,6 +1034,70 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   await vi.waitFor(() =>
     expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
   );
+});
+
+it("the Back key works from a chat, but not from its pop-out", async () => {
+  navigateHistory.mockReset();
+  const thread = threadWithHistory("back-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "ctrl+alt+b", command: "navigation.back" },
+      { key: "ctrl+alt+c", command: "navigation.back", when: "composerFocus" },
+      { key: "ctrl+alt+p", command: "rightPanel.close" },
+    ]),
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await act(() => pressCtrlAlt("c"));
+  expect(navigateHistory.mock.calls).toEqual([["back"]]);
+  navigateHistory.mockReset();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(threadRef)!;
+  await vi.waitFor(() =>
+    expect(popoutWindow.document.querySelector('[data-testid="composer-editor"]')).not.toBeNull(),
+  );
+  await act(() => useRightPanelStore.getState().toggleVisibility(threadRef, true));
+  expect(isRightPanelOpen(threadRef)).toBe(true);
+
+  await act(() => pressCtrlAlt("b", popoutWindow));
+  expect(navigateHistory).not.toHaveBeenCalled();
+  await act(() => pressCtrlAlt("p", popoutWindow));
+  expect(isRightPanelOpen(threadRef)).toBe(false);
+});
+
+it("the Back key on a draft goes back once, also from a focused terminal", async () => {
+  navigateHistory.mockReset();
+  using _environment = installFakeEnvironment([], {
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "ctrl+alt+b", command: "navigation.back", when: "draftThreadRoute" },
+      { key: "ctrl+alt+n", command: "navigation.back" },
+    ]),
+  });
+  const draftId = DraftId.make("draft-back");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-draft-back"),
+    });
+  await using _app = await openApp(`/draft/${draftId}`);
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+
+  await act(() => pressCtrlAlt("b"));
+  expect(navigateHistory.mock.calls).toEqual([["back"]]);
+
+  navigateHistory.mockReset();
+  const terminal = document.body.appendChild(document.createElement("input"));
+  using _terminal = { [Symbol.dispose]: () => terminal.remove() };
+  terminal.dataset.terminalOwner = "drawer";
+  await act(() => {
+    terminal.focus();
+    pressCtrlAlt("n");
+  });
+  expect(navigateHistory.mock.calls).toEqual([["back"]]);
 });
 
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {
