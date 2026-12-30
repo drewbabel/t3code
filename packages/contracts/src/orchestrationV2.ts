@@ -2889,7 +2889,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   /**
    * When the newest run that answered a message the user typed completed, while other work goes on.
-   * Runs that agents, schedules or restarts start leave it alone. Absent from older servers.
+   * Runs that agents, schedules or restarts start leave it alone, unless one resumes a cut reply.
+   * Absent from older servers.
    */
   answeredAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activeRunId: Schema.NullOr(RunId),

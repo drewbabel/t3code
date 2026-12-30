@@ -2888,12 +2888,25 @@ function isBackgroundWakeRunForShell(
   );
 }
 
-/** How many of the user's newest messages can hold the answer, so a long thread costs no more. */
+/**
+ * How many of the user's newest messages can hold the answer, and how many runs after a limited
+ * one can resume it, so a long thread costs no more.
+ */
 const ANSWER_MESSAGE_WINDOW = 32;
 
+/** Whether `run` resumes `cut`, which a restart or a usage limit ended before it could answer. */
+function resumesCutRun(run: OrchestrationV2Run, cut: OrchestrationV2Run): boolean {
+  const later = run.ordinal - cut.ordinal;
+  // A restart also starts a run after a completed one, to report the work it stopped.
+  return run.restartContinuationOfRunId !== undefined
+    ? later > 0 && (cut.status === "cancelled" || cut.status === "failed")
+    : later > 0 && later <= ANSWER_MESSAGE_WINDOW && cut.status === "failed";
+}
+
 /**
- * The newest completed run that took a message typed in a client, steered ones included. A typed
- * message that still waits or runs replaces it; one that was cancelled, stopped or failed does not.
+ * The newest completed run that took a message typed in a client, steered ones included, or that
+ * resumed such a run. A typed message that still waits or runs replaces it; one that was
+ * cancelled, stopped or failed does not.
  */
 function answerRunForShell(
   userAuthoredMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
@@ -2906,10 +2919,17 @@ function answerRunForShell(
       .filter((message) => message.creationSource === "web" || message.creationSource === "mobile")
       .map((message) => message.runId),
   );
+  const replies = new Map<RunId | undefined, OrchestrationV2Run>();
+  for (const run of projection.runs) {
+    const cut = replies.get(run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId);
+    if (typedRunIds.has(run.id) || (cut !== undefined && resumesCutRun(run, cut))) {
+      replies.set(run.id, run);
+    }
+  }
   const run = projection.runs
     .filter(
       (candidate) =>
-        typedRunIds.has(candidate.id) &&
+        replies.has(candidate.id) &&
         (isActivityRunForShell(candidate) ||
           (candidate.status === "queued" && candidate.queueHeld !== true) ||
           (candidate.status === "completed" &&
@@ -13516,40 +13536,88 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )`;
     const latestUserMessageAt = latestUserMessage(false);
     const latestUserAuthoredMessageAt = latestUserMessage(true);
-    // Mirrors answerRunForShell with the join on a completed run below. Imported threads without
-    // a run skip their messages.
-    const answerShellRunId = sql`CASE WHEN presented.run_id IS NOT NULL THEN (
+    // Mirrors answerRunForShell with the join on a completed run below.
+    const answerAmong = (replies: Statement.Fragment) => sql`(
       SELECT candidate.run_id
-      FROM ${latestUserMessage(
-        true,
-        sql`message.run_id, json_extract(message.payload_json, '$.creationSource') AS source`,
-        ANSWER_MESSAGE_WINDOW,
-      )} typed
-      CROSS JOIN orchestration_v2_projection_runs candidate ON candidate.run_id = typed.run_id
-      WHERE typed.source IN ('web', 'mobile')
-        AND (
-          candidate.status IN ('preparing', 'starting', 'running', 'waiting')
-          OR (
-            candidate.status = 'queued'
-            AND json_extract(candidate.payload_json, '$.queueHeld') IS NOT 1
-          )
-          OR (
-            candidate.status = 'completed'
-            AND NOT ${permissionDeniedShellRun("candidate")}
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
-                INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
-              WHERE stop_request.thread_id = t.thread_id
-                AND stop_request.run_id = candidate.run_id
-                AND stop_request.type = 'run_interrupt_request'
-                AND stop_request.status <> 'cancelled'
-            )
+      FROM (${replies}) reply
+      CROSS JOIN orchestration_v2_projection_runs candidate ON candidate.run_id = reply.run_id
+      WHERE candidate.status IN ('preparing', 'starting', 'running', 'waiting')
+        OR (
+          candidate.status = 'queued'
+          AND json_extract(candidate.payload_json, '$.queueHeld') IS NOT 1
+        )
+        OR (
+          candidate.status = 'completed'
+          AND NOT ${permissionDeniedShellRun("candidate")}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
+              INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
+            WHERE stop_request.thread_id = t.thread_id
+              AND stop_request.run_id = candidate.run_id
+              AND stop_request.type = 'run_interrupt_request'
+              AND stop_request.status <> 'cancelled'
           )
         )
       ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
         candidate.ordinal DESC, candidate.run_id DESC
       LIMIT 1
-    ) END`;
+    )`;
+    const typedMessages = sql`${latestUserMessage(
+      true,
+      sql`message.run_id, json_extract(message.payload_json, '$.creationSource') AS source`,
+      ANSWER_MESSAGE_WINDOW,
+    )} typed`;
+    // The unary + lets SQLite seek the index, as in runIdsMatch.
+    const typedAndResumedRuns = sql`
+      WITH RECURSIVE reply(run_id, ordinal, status) AS (
+        SELECT run.run_id, run.ordinal, run.status
+        FROM ${typedMessages}
+        CROSS JOIN orchestration_v2_projection_runs run ON run.run_id = typed.run_id
+        WHERE typed.source IN ('web', 'mobile')
+        UNION ALL
+        SELECT run.run_id, run.ordinal, run.status
+        FROM reply cut
+        CROSS JOIN orchestration_v2_projection_runs run
+          INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
+        WHERE cut.status IN ('cancelled', 'failed')
+          AND run.thread_id = t.thread_id
+          AND json_valid(run.payload_json)
+          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') = +cut.run_id
+          AND run.ordinal > cut.ordinal
+        UNION ALL
+        SELECT run.run_id, run.ordinal, run.status
+        FROM reply cut
+        CROSS JOIN orchestration_v2_projection_runs run
+          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+        WHERE cut.status = 'failed'
+          AND run.thread_id = t.thread_id
+          AND run.ordinal BETWEEN cut.ordinal + 1
+            AND cut.ordinal + ${sql.literal(String(ANSWER_MESSAGE_WINDOW))}
+          AND json_valid(run.payload_json)
+          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
+          AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') = cut.run_id
+      )
+      SELECT run_id FROM reply
+    `;
+    // Imported threads without a run skip their messages, and threads where nothing was resumed
+    // skip the search for it.
+    const answerShellRunId = sql`CASE
+      WHEN presented.run_id IS NULL THEN NULL
+      WHEN EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs run
+          INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+        WHERE run.thread_id = t.thread_id AND run.status = 'failed'
+      ) OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs run
+          INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
+        WHERE run.thread_id = t.thread_id
+          AND json_valid(run.payload_json)
+          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+      ) THEN ${answerAmong(typedAndResumedRuns)}
+      ELSE ${answerAmong(
+        sql`SELECT typed.run_id FROM ${typedMessages} WHERE typed.source IN ('web', 'mobile')`,
+      )}
+    END`;
     const linkReplyAt = sql`CASE WHEN EXISTS (
       SELECT 1 FROM orchestration_v2_projection_turn_items link
         INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
