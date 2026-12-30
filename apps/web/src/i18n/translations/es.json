@@ -3897,6 +3897,7 @@
   "0a9ab095e055f9f1": "Este Mac tiene Apple Silicon, pero T3 Code sigue ejecutando la versión para Intel con Rosetta. Descarga la actualización disponible para cambiar a la versión nativa para Apple Silicon.",
   "f7fa423b8e364a86": "Este Mac tiene Apple Silicon, pero T3 Code sigue ejecutando la versión para Intel con Rosetta. Reinicia para instalar la versión para Apple Silicon descargada.",
   "8f474b265b1c1c18": "Este Mac tiene Apple Silicon, pero T3 Code sigue ejecutando la versión para Intel con Rosetta. La próxima actualización de la app la sustituirá por la versión nativa para Apple Silicon.",
+  "d91567e30b02a71b": "Esta compilación se actualiza con el comando de actualización.",
   "58403ab5a809153d": ["No se aplicó la actualización ", ["version"], ". Haz clic para reintentarlo."],
   "5bfbd8914c1139f8": ["Falló la descarga de ", ["version"], ". Haz clic para reintentarlo."],
   "2e6c772c4d4be938": "Actualización disponible lista para descargar",

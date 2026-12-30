@@ -4,7 +4,7 @@ import type {
   DesktopUpdateActionResult,
   DesktopUpdateState,
 } from "@t3tools/contracts/ipc";
-import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -111,9 +111,27 @@ export function getArm64IntelBuildWarningDescription(
   );
 }
 
-export const manualUpdateGuidance = msg(
-  "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-);
+export function getManualUpdateGuidance(
+  state: Pick<DesktopUpdateState, "localBuild">,
+  resolve: MessageResolver = mSource,
+): string {
+  return state.localBuild
+    ? resolve(msg("This build is updated with the update command."))
+    : resolve(
+        msg(
+          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+        ),
+      );
+}
+
+/** A local build links to the release itself, since installing a download would replace the build. */
+export function getManualUpdateUrl(
+  state: Pick<DesktopUpdateState, "availableVersion" | "channel" | "localBuild">,
+): string {
+  return state.localBuild
+    ? (getDesktopUpdateReleaseUrl(state.availableVersion) ?? getDesktopUpdateReleaseHistoryUrl())
+    : desktopDownloadPage(state.channel);
+}
 
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,

@@ -37,7 +37,7 @@ import {
   managedUpdatesDenial,
   managedUpdatesMessage,
 } from "@t3tools/client-runtime/contract-labels";
-import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
@@ -50,8 +50,9 @@ import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
+  getManualUpdateGuidance,
+  getManualUpdateUrl,
   isDesktopUpdateButtonDisabled,
-  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -309,19 +310,17 @@ function AboutVersionSection() {
     updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
       <>
         {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
+        {getManualUpdateGuidance(updateState, messages)}{" "}
         <Button
           size="xs"
           variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
+          onClick={() => void ensureLocalApi().shell.openExternal(getManualUpdateUrl(updateState))}
         >
-          <T>Open downloads</T>
+          {updateState.localBuild ? gt`View release on GitHub` : <T>Open downloads</T>}
         </Button>
       </>
     ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance)
+      getManualUpdateGuidance(updateState, messages)
     ) : action === "download" || action === "install" ? (
       gt`Update available.`
     ) : (

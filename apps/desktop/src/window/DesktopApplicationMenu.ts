@@ -141,18 +141,27 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       type: "info",
       title: m(msg("Manual update required")),
       message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(
-        msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-        ),
-      ),
-      buttons: [m(msg("Open downloads")), m(msg("Later"))],
+      detail: updateState.localBuild
+        ? m(msg("This build is updated with the update command."))
+        : m(
+            msg(
+              "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+            ),
+          ),
+      buttons: [
+        updateState.localBuild ? m(msg("Open releases")) : m(msg("Open downloads")),
+        m(msg("Later")),
+      ],
       defaultId: 0,
       cancelId: 1,
     });
     if (response === 0) {
       const shell = yield* ElectronShell.ElectronShell;
-      yield* shell.openExternal(desktopDownloadPage(updateState.channel));
+      yield* shell.openExternal(
+        updateState.localBuild
+          ? `https://github.com/pingdotgg/t3code/releases/tag/v${updateState.availableVersion}`
+          : desktopDownloadPage(updateState.channel),
+      );
     }
   } else if (updateState.status === "available") {
     const { response } = yield* electronDialog.showMessageBox({
