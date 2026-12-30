@@ -1,11 +1,13 @@
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import plistlib
 import pty
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -79,6 +81,15 @@ def die_at(root, action, name, count):
     getattr(tool, action)(False)
 
 
+def pack(app, package):
+    first, last = b"another file", json.dumps(package).encode()
+    files = {"a.js": {"size": len(first), "offset": "0"}, "package.json": {"size": len(last), "offset": str(len(first))}}
+    header = json.dumps({"files": files}).encode()
+    padded = header + bytes(-len(header) % 4)
+    with open(f"{app}/Contents/Resources/app.asar", "wb") as out:
+        out.write(struct.pack("<4I", 4, len(padded) + 8, len(padded) + 4, len(header)) + padded + first + last)
+
+
 def undo_asking(root):
     tool = load(root)
     ask = tool.agreed
@@ -98,6 +109,18 @@ class Case(unittest.TestCase):
 
     def set(self, **values):
         replace(self.tool, **values)
+
+    def make_app(self, app, text, package=None, feed=False):
+        write(f"{app}/Contents/MacOS/T3", f"#!/bin/sh\necho {text}\n")
+        os.chmod(f"{app}/Contents/MacOS/T3", 0o755)
+        with open(f"{app}/Contents/Info.plist", "wb") as out:
+            plistlib.dump({"CFBundleIdentifier": "com.t3tools.t3code", "CFBundleExecutable": "T3"}, out)
+        write(f"{app}/Contents/Resources/app.asar", "not an archive")
+        if package is not None:
+            pack(app, package)
+        if feed:
+            write(f"{app}/Contents/Resources/app-update.yml", "provider: github\n")
+        subprocess.run(["codesign", "-s", "-", app], check=True, capture_output=True)
 
     def quiet(self, action, *args):
         out = io.StringIO()
@@ -229,7 +252,7 @@ class Merging(Case):
         self.tool.merge(tag)
         self.assertEqual((read(f"{folder}/a.txt"), read(f"{folder}/c.txt")), ("both\n", "later\n"))
 
-    def build(self, tag, during=lambda name: None, trial=lambda *args: None):
+    def build(self, tag, during=lambda name: None, trial=lambda *args: None, copy=None, verify=lambda *args: None):
         folder, calls = self.tool.merge(tag), []
         os.makedirs(self.tool.BASE, exist_ok=True)
 
@@ -239,8 +262,8 @@ class Merging(Case):
             if name == "build":
                 write(f"{args[args.index('--output-dir') + 1]}/T3.dmg", "dmg")
 
-        self.set(logged=logged, copy_from_dmg=lambda dmg, target: os.mkdir(target))
-        self.set(verify=lambda *args: None, try_app=trial)
+        self.set(logged=logged, copy_from_dmg=copy or (lambda dmg, target: os.mkdir(target)))
+        self.set(verify=verify, try_app=trial)
         self.quiet(self.tool.build, folder, tag)
         return calls
 
@@ -273,6 +296,32 @@ class Merging(Case):
         self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
         name, command, _ = self.build(self.tool.newest_release())[-1]
         self.assertEqual((name, command[command.index("--build-version") + 1]), ("build", "0.1.19"))
+
+    def test_a_build_that_would_not_only_notify_is_refused(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
+        self.set(requirement=lambda app: 'identifier "com.t3tools.t3code"')
+        tag, verify, clone = self.tool.newest_release(), self.tool.verify, self.tool.clone
+        feed, mark, marked = "lacks app-update.yml", "lacks the t3codeLocalBuild mark", {"t3codeLocalBuild": True}
+        for number, (package, with_feed, wanted) in enumerate((
+            (marked, False, [feed]),
+            ({"name": "t3code"}, True, [mark]),
+            ({"t3codeLocalBuild": False}, True, [mark]),
+            (None, False, [feed, mark]),
+            (marked, True, []),
+        )):
+            app, tried = f"{self.root}/built{number}.app", []
+            self.make_app(app, "built", package, with_feed)
+            built = {"copy": lambda dmg, target: clone(app, target), "verify": verify}
+            with self.subTest(package=package, feed=with_feed):
+                if not wanted:
+                    self.build(tag, trial=lambda *args: tried.append(args), **built)
+                    self.assertEqual(len(tried), 1)
+                    continue
+                with self.assertRaises(self.tool.Stop) as stopped:
+                    self.build(tag, trial=lambda *args: tried.append(args), **built)
+                said = str(stopped.exception)
+                self.assertEqual(([part for part in (feed, mark) if part in said], tried), (wanted, []))
 
     def test_a_monitor_is_reused_only_with_its_own_source(self):
         monitor, package = "native/resource-monitor", '{"packageManager": "pnpm@1", "engines": {"node": "1"}}'
@@ -443,7 +492,7 @@ class Swapping(Case):
         self.support = f"{self.root}/support"
         make_harmless(self.tool, self.root)
         self.make_app(self.app, "old")
-        self.make_app(f"{self.root}/new.app", "new")
+        self.make_app(f"{self.root}/new.app", "new", {"t3codeLocalBuild": True}, feed=True)
         write(f"{self.data}/settings.json", "old settings")
         write(f"{self.data}/secrets/key", "secret")
         write(f"{self.support}/Preferences", "old")
@@ -459,13 +508,6 @@ class Swapping(Case):
         self.tool.write_json(f"{self.root}/base/releases/r/release.json", record)
         self.opened = []
         self.set(open_app=lambda: self.opened.append(self.which()))
-
-    def make_app(self, app, text):
-        write(f"{app}/Contents/MacOS/T3", f"#!/bin/sh\necho {text}\n")
-        os.chmod(f"{app}/Contents/MacOS/T3", 0o755)
-        with open(f"{app}/Contents/Info.plist", "wb") as out:
-            plistlib.dump({"CFBundleIdentifier": "com.t3tools.t3code", "CFBundleExecutable": "T3"}, out)
-        subprocess.run(["codesign", "-s", "-", app], check=True, capture_output=True)
 
     def which(self):
         return subprocess.run([f"{self.app}/Contents/MacOS/T3"], capture_output=True, text=True).stdout.strip()
