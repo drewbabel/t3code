@@ -10,6 +10,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as PortScanner from "../preview/PortScanner.ts";
+import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 
@@ -73,6 +75,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const processRunner = yield* ProcessRunner.make();
+  const processLauncher = yield* ProcessLauncher.ProcessLauncher;
   const platform = yield* HostProcess.Platform;
   const ownAgents = (yield* AgentScope.AgentScope).processes?.roots;
 
@@ -87,7 +90,11 @@ export const make = Effect.gen(function* () {
     const [ppid, ...started] = stdout.trim().split(/\s+/);
     return (
       code === 0 &&
-      Number(ppid) !== process.pid &&
+      !PortScanner.isServerSpawnedChild(
+        Number(ppid),
+        process.pid,
+        yield* processLauncher.currentPid,
+      ) &&
       (platform !== "darwin" || started.join(" ") === procStart.trim().split(/\s+/).join(" "))
     );
   });

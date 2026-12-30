@@ -471,7 +471,7 @@ interface AgentListener {
   readonly isAgentCli: boolean;
 }
 
-const isServerSpawnedChild = (
+export const isServerSpawnedChild = (
   parentPid: number | null,
   serverPid: number,
   launcherPid?: number,
