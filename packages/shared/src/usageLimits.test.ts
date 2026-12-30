@@ -1327,9 +1327,7 @@ describe("/usage-limits", () => {
         : [[["Work"], [80]]],
     );
     expect(
-      collectProviderUsageLimits(work.instanceId, providers, [], now)?.accounts.map(
-        ({ id }) => id,
-      ),
+      collectProviderUsageLimits(work.instanceId, providers, [], now)?.accounts.map(({ id }) => id),
     ).toEqual(apart ? ["claudeAgent", "claude_teams"] : ["claudeAgent"]);
     expect(otherAccountsWeeklyRoom(work.instanceId, "claude-opus-5-5", providers, now)).toEqual(
       apart ? [{ name: "Teams", left: 30 }] : [],
