@@ -289,7 +289,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "threadPanel.toggle";
     if (isBlockedByOpenLayer) {
       const selector =
-        command === "threadPanel.toggle" ? OPEN_LAYER_EXCEPT_THREAD_DETAILS : OPEN_LAYER;
+        command === "threadPanel.toggle" || command === "terminal.toggle"
+          ? OPEN_LAYER_EXCEPT_THREAD_DETAILS
+          : OPEN_LAYER;
       if (doc.querySelector(selector)) return;
     }
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
