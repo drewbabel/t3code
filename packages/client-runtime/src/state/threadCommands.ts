@@ -216,29 +216,66 @@ export function createThreadEnvironmentAtoms<R, E>(
     ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
   });
 
-  const sendInOrder = threadCommand("start-turn", sendTurn);
-  // Asks outside the thread's queue, so Stop and approvals never wait for the answer.
+  const sendNow = createEnvironmentCommand(runtime, {
+    label: "environment-data:commands:thread:start-turn",
+    execute: sendTurn,
+  });
+  const sendInOrder = inThreadOrder(sendNow, (input) => input.threadId);
+  // The question is asked outside the thread's queue, so Stop and approvals never wait for the
+  // answer. Later sends do, so messages keep their order.
+  const openQuestions = new Map<string, Deferred.Deferred<void>>();
   const startTurn: typeof sendInOrder =
     confirmSessionInUse === undefined
       ? sendInOrder
       : {
-          label: sendInOrder.label,
-          run: (registry, target) => {
-            const send = (allowSessionInUse: boolean) =>
-              sendInOrder.run(registry, {
+          label: sendNow.label,
+          run: (registry, target) =>
+            Effect.suspend(() => {
+              const thread = JSON.stringify([target.environmentId, target.input.threadId]);
+              const answered = Deferred.makeUnsafe<void>();
+              const allowing = (allowSessionInUse: boolean) => ({
                 ...target,
                 input: { ...target.input, allowSessionInUse },
               });
-            return send(false).pipe(
-              Effect.catch((error) => {
-                const place = sessionInUsePlace(error);
-                if (place === null) return Effect.fail(error);
-                return Effect.promise(() => confirmSessionInUse(place)).pipe(
-                  Effect.flatMap((confirmed) => (confirmed ? send(true) : Effect.fail(error))),
+              // Succeeds with what is left to do once the send has left the queue.
+              const sendOrHold = Effect.suspend(() => {
+                const question = openQuestions.get(thread);
+                if (question !== undefined) {
+                  return Effect.succeed(Effect.andThen(Deferred.await(question), attempt));
+                }
+                return sendNow.run(registry, allowing(false)).pipe(
+                  Effect.map((sent) => Effect.succeed(sent)),
+                  Effect.catch((error) => {
+                    const place = sessionInUsePlace(error);
+                    if (place === null) return Effect.fail(error);
+                    openQuestions.set(thread, answered);
+                    return Effect.succeed(
+                      Effect.promise(() => confirmSessionInUse(place)).pipe(
+                        Effect.flatMap((confirmed) =>
+                          confirmed
+                            ? sendInOrder.run(registry, allowing(true))
+                            : Effect.fail(error),
+                        ),
+                      ),
+                    );
+                  }),
                 );
-              }),
-            );
-          },
+              });
+              const attempt: ReturnType<typeof sendInOrder.run> = inThreadOrder(
+                { label: sendNow.label, run: () => sendOrHold },
+                (input: StartThreadTurnInput) => input.threadId,
+              )
+                .run(registry, target)
+                .pipe(Effect.flatten);
+              return Effect.ensuring(
+                attempt,
+                Effect.sync(() => {
+                  if (openQuestions.get(thread) !== answered) return;
+                  openQuestions.delete(thread);
+                  Deferred.doneUnsafe(answered, Effect.void);
+                }),
+              );
+            }),
         };
 
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
