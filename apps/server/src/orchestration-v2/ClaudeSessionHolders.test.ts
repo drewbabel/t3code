@@ -226,6 +226,13 @@ it.effect("refuses a send to a chat open elsewhere until the sender allows it", 
     expect(yield* asking(false)).toBe("sent");
     pid = 2;
     expect(yield* asking(false)).toMatch(/process 2/);
+    expect(yield* asking(true)).toBe("sent");
+    yield* threads.dispatch({
+      type: "thread.delete",
+      commandId: CommandId.make("asking:delete"),
+      threadId: ThreadId.make("asking"),
+    });
+    expect(yield* asking(false)).toMatch(/process 2/);
 
     const older = yield* seed("older", SESSION_ID);
     expect(yield* older()).toMatch(/or send again to continue anyway\.$/);
