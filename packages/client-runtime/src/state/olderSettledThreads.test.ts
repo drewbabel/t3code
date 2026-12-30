@@ -434,29 +434,39 @@ describe("createOlderSettledThreadAtoms", () => {
           threads: [],
           counts: [{ projectId: project, count }],
         });
-      setShell({
-        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
-        generation: 1,
-      });
+      const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
+      setShell({ snapshot, generation: 1 });
       registry.set(hiddenInstances, [seat]);
       const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 1 }]);
+      const counted = () => registry.get(shelf).get(environmentId)?.older?.counts.get(project);
       registry.mount(shelf);
+      expect(counted()).toBeUndefined();
       const page = { snapshotSequence: 3, threads: [row("own", { settledDay: 9 })], counts: [] };
+      const read = [
+        { limit: 0, excludeInstanceIds: [seat] },
+        { limit: 25, excludeInstanceIds: [seat] },
+      ];
+      yield* Queue.offer(replies, countOf(12));
       yield* Queue.offer(replies, Effect.succeed(page));
       yield* until(shelf, (shown) => shown.get(environmentId)?.pages.reads.length === 1);
-      yield* TestClock.adjust("500 millis");
-      yield* Queue.offer(replies, countOf(12));
       yield* until(shelf, (shown) => shown.get(environmentId)?.older?.counts.get(project) === 12);
-      expect(requests).toMatchObject([
-        { limit: 25, excludeInstanceIds: [seat] },
-        { limit: 0, excludeInstanceIds: [seat] },
-      ]);
+      expect(requests).toMatchObject(read);
       expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
+
+      // A reconnect shows the last count until its own arrives.
+      setShell({ snapshot, generation: 2 });
+      expect(counted()).toBe(12);
+      yield* Queue.offer(replies, countOf(11));
+      yield* Queue.offer(replies, Effect.succeed(page));
+      yield* until(shelf, (shown) => shown.get(environmentId)?.pages.reads.length === 1);
+      yield* until(shelf, (shown) => shown.get(environmentId)?.older?.counts.get(project) === 11);
+      expect(requests).toMatchObject([...read, ...read]);
 
       registry.set(hiddenInstances, []);
       yield* Queue.offer(replies, Effect.succeed(page));
       yield* until(shelf, (shown) => shown.get(environmentId)?.pages.reads.length === 1);
-      expect(registry.get(shelf).get(environmentId)?.older?.counts.get(project)).toBe(30);
+      expect(counted()).toBe(30);
+      expect(requests).toHaveLength(5);
     }),
   );
 
@@ -502,7 +512,7 @@ describe("createOlderSettledThreadAtoms", () => {
       };
       setShell({ snapshot: Option.some(snapshot), generation: 1 });
       const olderSettled = atoms.olderSettledAtom(environmentId);
-      registry.mount(olderSettled);
+      const unmount = registry.mount(olderSettled);
       const fromSnapshot = registry.get(olderSettled);
 
       patch("running", 4, { itemCount: 1 });
@@ -514,6 +524,43 @@ describe("createOlderSettledThreadAtoms", () => {
       patch("pre-cut", 6, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
       yield* TestClock.adjust("500 millis");
       expect(requests).toHaveLength(1);
+
+      // A search reads only the cut, which no patch moves.
+      unmount();
+      registry.mount(atoms.beforeAtom(environmentId));
+      patch("pre-cut", 7, { settledOverride: null, settledAt: null });
+      yield* TestClock.adjust("500 millis");
+      expect(registry.get(atoms.beforeAtom(environmentId))).toBe(before);
+      expect(requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("waits before a filtered count's later reads, not its first", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, hiddenInstances, setShell, until } =
+        yield* makeAtoms();
+      const snapshot = liveSnapshot([row("pre-cut", { createdDay: 10 })]);
+      setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      registry.set(hiddenInstances, [ProviderInstanceId.make("claude_work")]);
+      const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 0 }]);
+      registry.mount(shelf);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({
+          snapshotSequence: 3,
+          threads: [],
+          counts: [{ projectId: project, count: 12 }],
+        }),
+      );
+      yield* until(shelf, (shown) => shown.get(environmentId)?.older?.counts.get(project) === 12);
+
+      const settled = { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) };
+      const next = applyShellStreamEvent(snapshot, patched("pre-cut", 4, settled));
+      setShell({ snapshot: Option.some(next), generation: 1 });
+      yield* TestClock.adjust("499 millis");
+      expect(requests).toHaveLength(1);
+      yield* TestClock.adjust("1 millis");
+      expect(requests).toHaveLength(2);
     }),
   );
 });

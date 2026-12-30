@@ -44,7 +44,7 @@ vi.mock("./orchestration", () => ({
 }));
 vi.mock("./vcs", () => ({ vcsEnvironment: { listRefs: mocks.listRefs } }));
 vi.mock("./threads", () => ({
-  olderSettledThreads: { olderSettledAtom: () => Atom.make(null) },
+  olderSettledThreads: { beforeAtom: () => Atom.make(null) },
   threadFamilies: { mountRows: () => () => {} },
 }));
 vi.mock("./query", () => ({
