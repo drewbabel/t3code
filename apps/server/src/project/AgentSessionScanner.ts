@@ -2428,13 +2428,15 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* () {
+  const resolveHomes = Effect.fn("AgentSessionScanner.resolveHomes")(function* (
+    sources: ReadonlyArray<AgentSessionSource> = ["claudeAgent", "codex", "pi"],
+  ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
     const bySource = new Map<AgentSessionSource, Array<ClaudeHome>>();
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of sources) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -3088,7 +3090,9 @@ export const make = Effect.gen(function* () {
     completedSources = [],
   ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
 
-  const claudeHomes = resolveHomes().pipe(Effect.map((homes) => homes.get("claudeAgent") ?? []));
+  const claudeHomes = resolveHomes(["claudeAgent"]).pipe(
+    Effect.map((homes) => homes.get("claudeAgent") ?? []),
+  );
 
   const findProject = Effect.fn("AgentSessionScanner.findProject")(function* (cwd: string) {
     const directory = path.resolve(expandHomePath(cwd, homeDir));
