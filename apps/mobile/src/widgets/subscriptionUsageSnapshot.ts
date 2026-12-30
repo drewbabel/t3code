@@ -1,3 +1,4 @@
+import { hiddenAccountsLast } from "@t3tools/client-runtime/state/hidden-chats";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectAccountLimitPools,
@@ -322,7 +323,7 @@ export function buildSubscriptionUsageSnapshot(
     ),
   );
   const props = subscriptionUsageProps(
-    collectLimitAccounts(presentations),
+    hiddenAccountsLast(presentations, collectLimitAccounts(presentations)),
     0,
     configuredDrivers,
     maxWindowsPerProvider,
