@@ -343,9 +343,9 @@ def prepare(folder):
 
 
 def check(folder, tag, env, tools):
-    command = [*tools, "node", "scripts/check-changed.ts", nearest_base(folder, tag), "--compact"]
+    command = [*tools, "node", "scripts/check-changed.ts", nearest_base(folder, tag)]
     command += ["--concurrency", "2", "--timeout", "3600"]
-    with tempfile.TemporaryDirectory(prefix="home-", dir=BASE, ignore_cleanup_errors=True) as spot:
+    with tempfile.TemporaryDirectory(prefix="t3-home-", dir="/tmp", ignore_cleanup_errors=True) as spot:
         room = {"HOME": f"{os.path.realpath(spot)}/home", "TMPDIR": f"{os.path.realpath(spot)}/tmp"}
         for path in room.values():
             os.mkdir(path)
