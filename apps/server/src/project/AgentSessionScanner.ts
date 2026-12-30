@@ -48,6 +48,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { CLAUDE_COMPACTION_TITLE } from "../orchestration-v2/Adapters/claudePreparedCompaction.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import { claudeAccountConfigPath } from "../provider/claudeResetCredits.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -2520,9 +2521,12 @@ export const make = Effect.gen(function* () {
         const account = {
           providerInstanceId: instanceId,
           showChats,
-          configPath: accountInHomeFolder
-            ? path.join(homeDir, ".claude.json")
-            : path.join(homePath, ".claude.json"),
+          configPath: yield* claudeAccountConfigPath(
+            accountInHomeFolder ? undefined : homePath,
+          ).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+            Effect.provideService(Path.Path, path),
+          ),
         };
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
         const accounts = accountsByHome.get(homeKey);
