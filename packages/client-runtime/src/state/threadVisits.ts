@@ -19,9 +19,9 @@ import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 import { selectThreadShell } from "./threadShell.ts";
-import { hasUnseenAnswer } from "./threadStatus.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
@@ -43,7 +43,7 @@ interface VisitedShell {
   readonly latestRun: { readonly completedAt: string | null } | null;
   readonly source?:
     | (Parameters<typeof latestResultCompletedAt>[0] &
-        NonNullable<Parameters<typeof hasUnseenAnswer>[0]["source"]>)
+        Pick<EnvironmentThreadShell["source"], "answeredAt">)
     | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
@@ -311,10 +311,9 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     const completedAtMs = shell.latestRun?.completedAt
       ? Date.parse(shell.latestRun.completedAt)
       : NaN;
-    const hasUnseenResult =
-      hasUnseenAnswer(shell) ||
-      (!Number.isNaN(completedAtMs) &&
-        (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs));
+    const hasUnseenCompletion =
+      !Number.isNaN(completedAtMs) &&
+      (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
     // A sent or accepted wake visit covers the wake before its echo lands,
     // so streaming in that window stays throttled.
     const wakeSeenAtMs = Math.max(
@@ -323,7 +322,15 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
       lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
     );
     const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
-    if (retryPending || hasUnseenResult || hasUnseenWake || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
+    const answeredAtMs = shell.source?.answeredAt?.epochMilliseconds ?? NaN;
+    const hasUnseenAnswer = !Number.isNaN(answeredAtMs) && answeredAtMs > wakeSeenAtMs;
+    if (
+      retryPending ||
+      hasUnseenCompletion ||
+      hasUnseenAnswer ||
+      hasUnseenWake ||
+      elapsed >= VISIT_DISPATCH_THROTTLE_MS
+    ) {
       dispatch(shell, visitedAt, false);
       return;
     }
