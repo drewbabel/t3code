@@ -264,8 +264,9 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       readonly before: string;
       readonly key: string;
       readonly excludeInstanceIds?: ReadonlyArray<ProviderInstanceId>;
+      readonly immediate?: boolean;
     }) {
-      yield* Effect.sleep(COUNT_REREAD_DELAY);
+      if (input.immediate !== true) yield* Effect.sleep(COUNT_REREAD_DELAY);
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads, {
         before: { settledAt: input.before },
         ...(input.excludeInstanceIds && { excludeInstanceIds: input.excludeInstanceIds }),
@@ -310,6 +311,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       ReadonlyArray<ProviderInstanceId>,
     ];
     let generation = -1;
+    let firstKey: string | null = null;
     // The key of the first state seen this generation, when that state is the snapshot itself.
     let snapshotKey: string | null = null;
     // What `key` was built from. A single-row patch that keeps the row's part advances `threads`.
@@ -331,7 +333,11 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         fromSnapshot = {
           before: cut.before,
           beforeMs: DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
-          counts: countsOf(cut),
+          // The snapshot counts hidden chats too, so a filtered count keeps its last read.
+          counts:
+            excluded.length === 0
+              ? countsOf(cut)
+              : ((lastRead ?? fromSnapshot)?.counts ?? new Map<ProjectId, number>()),
         };
       }
       // Most shell updates move only the cursor; the key needs new rows or removals.
@@ -350,6 +356,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       }
       if (state.generation !== generation) {
         generation = state.generation;
+        firstKey = key;
         snapshotKey = snapshot.snapshotSequence === cut.asOfSequence ? key : null;
         lastRead = null;
       }
@@ -366,6 +373,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
               before: cut.before,
               key,
               ...exclusion(excluded),
+              ...(excluded.length > 0 && key === firstKey && { immediate: true }),
             },
           }),
         ),
