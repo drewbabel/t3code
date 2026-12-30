@@ -244,7 +244,7 @@ class Merging(Case):
         self.quiet(self.tool.build, folder, tag)
         return calls
 
-    def update(self, during):
+    def update(self, during, checking=lambda folder: None):
         calls, place = [], f"{self.root}/base/releases/r"
         os.makedirs(place)
 
@@ -253,7 +253,12 @@ class Merging(Case):
             return place, {"tag": tag, "commit": git(folder, "rev-parse", "HEAD"), "built": 1}
 
         self.set(build=build, prepare=lambda folder: ({}, []))
-        self.set(check=lambda folder, *args: calls.append(git(folder, "rev-parse", "HEAD")))
+
+        def check(folder, *args):
+            calls.append(git(folder, "rev-parse", "HEAD"))
+            checking(folder)
+
+        self.set(check=check)
         with mock.patch("os.nice"):
             said = self.quiet(self.tool.update, False, False)
         return calls, self.tool.read_json(f"{place}/release.json")["commit"], said
@@ -362,6 +367,42 @@ class Merging(Case):
         git(self.repo, "merge-base", "--is-ancestor", built, "drew")
         self.assertEqual((read(f"{self.repo}/b.txt"), read(f"{self.repo}/c.txt")), ("two\n", "later\n"))
         self.assertIn("are not in this build; --rebuild", said)
+
+    def test_a_branch_that_moves_twice_is_checked_twice(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        later = ["d.txt"]
+        again = lambda folder: later and self.commit_ours(later.pop(), "later still\n")
+        checked, _, _ = self.update(lambda: self.commit_ours("c.txt", "later\n"), again)
+        self.assertEqual((len(checked), checked[-1]), (2, git(self.repo, "rev-parse", "drew")))
+        self.assertEqual((read(f"{self.repo}/c.txt"), read(f"{self.repo}/d.txt")), ("later\n", "later still\n"))
+
+    def test_a_commit_after_the_last_check_moves_nothing(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        real = self.tool.write_json
+
+        def write_json(path, value):
+            self.commit_ours("d.txt", "too late\n")
+            real(path, value)
+
+        self.set(write_json=write_json)
+        with self.assertRaisesRegex(self.tool.Stop, "drew could not move to the build"):
+            self.update(lambda: self.commit_ours("c.txt", "later\n"))
+        self.assertEqual(git(self.repo, "show", "drew", "--name-only", "--format="), "d.txt")
+        self.assertEqual(read(f"{self.repo}/b.txt"), "one\n")
+        self.assertEqual(self.tool.newest("releases", "release.json"), [])
+
+    def test_a_merge_changed_during_its_check_moves_nothing(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+
+        def commit(folder):
+            git(folder, "commit", "--allow-empty", "-m", "not checked")
+
+        for change in (commit, lambda folder: write(f"{folder}/left.txt", "not committed")):
+            with self.assertRaisesRegex(self.tool.Stop, "changed during the build"):
+                self.update(lambda: self.commit_ours("c.txt", f"{change}\n"), change)
+            self.assertEqual(git(self.repo, "log", "-1", "--format=%s", "drew"), "more")
+            self.assertEqual(self.tool.newest("releases", "release.json"), [])
+            os.rmdir(f"{self.root}/base/releases/r")
 
     def test_a_clash_made_during_a_build_moves_nothing(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
