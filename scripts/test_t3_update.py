@@ -296,6 +296,24 @@ class Merging(Case):
         self.assertEqual(reused("v0.1.20", "/bin/cargo"), (False, "built from two"))
         self.assertEqual(reused("v0.1.20", None), (True, "built from two"))
 
+    def test_a_missing_or_damaged_monitor_record_is_assumed_aloud(self):
+        monitor = "native/resource-monitor"
+        self.release({f"{monitor}/src/main.rs": "one", ".gitignore": "target/\n"}, "v0.1.19")
+        git(self.repo, "fetch", "--tags", "upstream")
+        git(self.repo, "merge", "v0.1.19")
+        record = f"{self.repo}/{monitor}/target/built-from.json"
+        write(f"{self.repo}/{monitor}/target/monitor", "built from one")
+        folder = self.tool.merge("v0.1.19")
+        source = git(self.repo, "rev-parse", f"drew:{monitor}")
+        for damage in (None, "", "{", "{}", "[]", "null"):
+            if damage is not None:
+                write(record, damage)
+            with self.subTest(damage):
+                said = self.quiet(self.tool.reuse_monitor, folder)
+                self.assertIn("On this first use the record is assumed, not checked", said)
+                self.assertEqual(self.tool.read_json(record), {"source": source})
+        self.assertEqual(self.quiet(self.tool.reuse_monitor, folder), "")
+
     def test_edits_in_the_way_stop_before_the_build(self):
         self.release({"b.txt": "two\n", "new.txt": "two\n"}, "v0.1.19")
         write(f"{self.repo}/a.txt", "an edit the merge leaves alone\n")
