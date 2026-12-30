@@ -138,15 +138,68 @@ def is_ancestor(folder, old, new):
     return code == 0
 
 
-def newest_release():
+def newest_release(with_main=True):
     listed = git(REPO, "ls-remote", "--tags", "--refs", UPSTREAM).stdout.split()
     names = [name.removeprefix("refs/tags/") for name in listed[1::2]]
     releases = [name for name in names if RELEASE_TAG.fullmatch(name)]
     if not releases:
         raise Stop(f"{UPSTREAM} lists no release")
     tag = max(releases, key=lambda name: [int(n) for n in RELEASE_TAG.fullmatch(name).groups()])
-    git(REPO, "fetch", "--no-tags", UPSTREAM, "main", f"refs/tags/{tag}:refs/tags/{tag}")
+    main = ["main"] if with_main else []
+    git(REPO, "fetch", "--no-tags", UPSTREAM, *main, f"refs/tags/{tag}:refs/tags/{tag}")
     return tag
+
+
+def find_commit(name):
+    branch = name.removeprefix(f"{UPSTREAM}/")
+    if branch != name:
+        listed = git(REPO, "ls-remote", UPSTREAM, f"refs/heads/{branch}").stdout.split()
+        if not listed:
+            raise Stop(f"{UPSTREAM} has no branch {branch}")
+        git(REPO, "fetch", "--no-tags", "--refmap=", "--no-write-fetch-head", UPSTREAM, listed[1])
+        return listed[0]
+    ask = ["rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"]
+    found = git(REPO, *ask, ok=False).stdout.strip()
+    if not found:
+        git(REPO, "fetch", "--no-tags", UPSTREAM, f"refs/tags/{name}:refs/tags/{name}", ok=False)
+        found = git(REPO, *ask, ok=False).stdout.strip()
+    if not found:
+        raise Stop(f"neither this repository nor {UPSTREAM} has a tag, branch or commit named {name}")
+    return found
+
+
+def clashes(commit):
+    try_merge = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", BRANCH, commit]
+    done = git(REPO, *try_merge, ok=False)
+    if done.returncode not in (0, 1):
+        raise Stop(f"git could not try the merge: {done.stderr.strip()[-400:]}")
+    return [name for name in done.stdout.split("\0")[1:] if name]
+
+
+def look(rebuild, against):
+    name = against or newest_release(with_main=False)
+    commit = find_commit(name)
+    day = git(REPO, "log", "-1", "--format=%cs", commit).stdout.strip()
+    title, newest_one = f"{name} ({day})", "" if against else ", the newest T3 Code release"
+    new = not is_ancestor(REPO, commit, BRANCH)
+    if new:
+        added = int(git(REPO, "rev-list", "--count", f"{BRANCH}..{commit}").stdout)
+        print(f"{title}{newest_one and newest_one + ','} adds {several(added, 'upstream commit')} to {BRANCH}")
+        files = clashes(commit)
+        print(f"clashes in {several(len(files), 'file')}, each with the commits on {BRANCH} that touched it:" if files else "no clashes")
+        for file in files:
+            print(f"  {file}")
+            own = ["log", "--no-merges", "--format=%h %s", BRANCH, "--not", commit, "--", f":(literal){file}"]
+            for line in git(REPO, *own).stdout.splitlines() or ["no commit; a merge changed it or upstream renamed it"]:
+                print(f"    {line}")
+    else:
+        print(f"nothing newer: {BRANCH} already holds {title}{newest_one}")
+    if against:
+        print("no branch and no file was changed")
+    elif new:
+        print(f"it would be merged into {BRANCH}, checked and built; only the tag was fetched")
+    elif rebuild:
+        print(f"{BRANCH} would be checked and built as it is; only the tag was fetched")
 
 
 def unmerged(folder):
@@ -523,13 +576,13 @@ def take_into_branch(commit):
     print(f"{BRANCH} is now at {commit[:10]}; push it with: git -C {REPO} push origin {BRANCH}")
 
 
-def update(rebuild, only_look):
+def update(rebuild, only_look, against=None):
+    if only_look:
+        look(rebuild, against)
+        return
     tag = newest_release()
     if is_ancestor(REPO, tag, BRANCH) and not rebuild:
         print(f"nothing newer: {BRANCH} already holds {tag}, the newest T3 Code release")
-        return
-    if only_look:
-        print(f"{tag} would be merged into {BRANCH}, checked and built; only the tag was fetched")
         return
     os.nice(15)
     folder = merge(tag)
@@ -933,8 +986,21 @@ def main():
     steps.add_argument("--rebuild", action="store_true", help="check and build even when no release is newer")
     steps.add_argument("--install", action="store_true", help="put the newest checked build in, if no chat is working")
     steps.add_argument("--undo", action="store_true", help="bring back the app and chats saved by the last install")
-    parser.add_argument("--dry-run", action="store_true", help="say what would happen and change nothing")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="say what would happen and change no branch, file or app; "
+        "for an update it fetches the release tag and lists the files that would clash with drew",
+    )
+    parser.add_argument(
+        "--against",
+        metavar="REF",
+        help="with --dry-run: compare drew with this tag, branch or commit, such as upstream/main, "
+        "in place of the newest release",
+    )
     chosen = parser.parse_args()
+    if chosen.against and (not chosen.dry_run or chosen.install or chosen.undo):
+        parser.error("--against only goes with --dry-run, without --install or --undo")
     try:
         with one_at_a_time():
             if chosen.install:
@@ -942,7 +1008,7 @@ def main():
             elif chosen.undo:
                 undo(chosen.dry_run)
             else:
-                update(chosen.rebuild, chosen.dry_run)
+                update(chosen.rebuild, chosen.dry_run, chosen.against)
     except Stop as reason:
         sys.exit(f"stop: {reason}")
     except sqlite3.Error as reason:
