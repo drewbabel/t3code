@@ -185,6 +185,33 @@ class Merging(Case):
         name, command, _ = self.build(self.tool.newest_release())[-1]
         self.assertEqual((name, command[command.index("--build-version") + 1]), ("build", "0.1.19"))
 
+    def test_a_monitor_is_reused_only_with_its_own_source(self):
+        monitor, package = "native/resource-monitor", '{"packageManager": "pnpm@1", "engines": {"node": "1"}}'
+        files = {f"{monitor}/src/main.rs": "one", ".gitignore": "target/\n", "package.json": package}
+        self.release(files, "v0.1.19")
+        git(self.repo, "fetch", "--tags", "upstream")
+        git(self.repo, "merge", "v0.1.19")
+        kept, folder = f"{self.repo}/{monitor}/target", f"{self.repo}-update"
+        write(f"{kept}/monitor", "built from one")
+
+        def rust(name):
+            if name == "build" and not os.path.exists(f"{folder}/{monitor}/target/monitor"):
+                write(f"{folder}/{monitor}/target/monitor", "built from two")
+
+        def reused(tag, cargo):
+            with mock.patch.object(self.tool.shutil, "which", lambda name: cargo):
+                env = self.build(tag, rust)[-1][2]
+            return "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR" in env, read(f"{folder}/{monitor}/target/monitor")
+
+        self.assertEqual(reused("v0.1.19", None), (True, "built from one"))
+        self.release({f"{monitor}/src/main.rs": "two"}, "v0.1.20")
+        git(self.repo, "fetch", "--tags", "upstream")
+        git(self.repo, "merge", "v0.1.20")
+        with self.assertRaisesRegex(self.tool.Stop, "needs Rust, which is not installed. Install it with rustup"):
+            reused("v0.1.20", None)
+        self.assertEqual(reused("v0.1.20", "/bin/cargo"), (False, "built from two"))
+        self.assertEqual(reused("v0.1.20", None), (True, "built from two"))
+
     def test_failed_build_moves_nothing(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         with mock.patch.object(self.tool, "build", side_effect=self.tool.Stop("no")), mock.patch("os.nice"):
