@@ -303,7 +303,7 @@ def monitor_source(folder, ref="HEAD"):
 
 
 def built_from(target):
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
         return read_json(f"{target}/{BUILT_FROM}")["source"]
 
 
@@ -311,7 +311,8 @@ def reuse_monitor(folder):
     wanted = monitor_source(folder)
     kept, here = f"{REPO}/{MONITOR}/target", f"{folder}/{MONITOR}/target"
     if os.path.isdir(kept) and not built_from(kept):
-        print(f"{kept} has no record of its source; it is taken as built from the present {BRANCH}")
+        print(f"{kept} has no usable record of the source it was built from.")
+        print(f"On this first use the record is assumed, not checked: it says the present {BRANCH}")
         write_json(f"{kept}/{BUILT_FROM}", {"source": monitor_source(REPO, BRANCH)})
     if built_from(kept) == wanted:
         shutil.rmtree(here, ignore_errors=True)
