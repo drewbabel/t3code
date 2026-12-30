@@ -360,10 +360,11 @@ it.effect.each([true, false])(
   (confirmed) =>
     Effect.gen(function* () {
       const asked: Array<OrchestrationV2SessionPlace> = [];
+      const answer = Promise.withResolvers<boolean>();
       const h = yield* makeHarness({
-        confirmSessionInUse: async (place) => {
+        confirmSessionInUse: (place) => {
           asked.push(place);
-          return confirmed;
+          return answer.promise;
         },
       });
       const send = yield* Effect.forkChild(
@@ -395,6 +396,17 @@ it.effect.each([true, false])(
       const first = yield* Queue.take(h.requests);
       expect(first.command).toMatchObject({ messageId: "message", allowSessionInUse: false });
       yield* Deferred.fail(first.reply, refusal);
+      const stop = yield* Effect.forkChild(
+        h.commands.interruptTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, runId: RunId.make("run") },
+        }),
+      );
+      const stopped = yield* Queue.take(h.requests);
+      expect(stopped.command).toMatchObject({ type: "run.interrupt", threadId: THREAD_ID });
+      yield* Deferred.succeed(stopped.reply, { sequence: 1 });
+      yield* Fiber.join(stop);
+      answer.resolve(confirmed);
       if (confirmed) {
         const second = yield* Queue.take(h.requests);
         expect(second.command).toMatchObject({ messageId: "message", allowSessionInUse: true });
