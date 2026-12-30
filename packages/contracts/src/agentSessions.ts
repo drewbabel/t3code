@@ -20,6 +20,8 @@ export const AgentSessionImportSource = Schema.Struct({
   // Set by session sync
   tailHash: Schema.optional(Schema.String),
   syncedTitle: Schema.optional(Schema.String),
+  // Ended inside terminal turn
+  inTerminal: Schema.optional(Schema.Boolean),
 });
 export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
 

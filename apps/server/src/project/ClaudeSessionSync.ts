@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -53,6 +54,7 @@ const BLOCK_BYTES = 1024 * 1024;
 const MAX_RECORD_BYTES = 256 * 1024 * 1024;
 const SHORT_RECORD_BYTES = 2 * 1024;
 const TAIL_BYTES = 4 * 1024;
+const MAX_KNOWN_RECORDS = 4096;
 const ACTIVE_THREAD_MS = Duration.toMillis("1 day");
 const PROJECT_RETRY_MS = Duration.toMillis("5 minutes");
 const FOLDER_CACHE_MS = Duration.toMillis("1 minute");
@@ -75,16 +77,41 @@ function mayMatter(line: Buffer): boolean {
   if (!NEEDED_RECORDS.some((marker) => line.includes(marker))) return false;
   return !line.includes('"type":"tool_result"') || line.includes('"type":"text"');
 }
-const decodeOrigin = Schema.decodeUnknownOption(
-  Schema.Struct({
-    type: Schema.optional(Schema.Unknown),
-    uuid: Schema.optional(Schema.Unknown),
-    entrypoint: Schema.optional(Schema.Unknown),
-    promptSource: Schema.optional(Schema.Unknown),
-    accountUuid: Schema.optional(Schema.Unknown),
-    organizationUuid: Schema.optional(Schema.Unknown),
-  }),
-);
+// Keeps skipped links
+function readLink(line: Buffer): unknown {
+  const link = /^\{"parentUuid":"([^"]+)"/.exec(line.toString("latin1", 0, 64));
+  const uuidAt = link === null ? -1 : line.indexOf('"uuid":"') + 8;
+  return uuidAt < 8
+    ? undefined
+    : { parentUuid: link?.[1], uuid: line.toString("latin1", uuidAt, uuidAt + 36) };
+}
+const RecordOrigin = Schema.Struct({
+  type: Schema.optional(Schema.Unknown),
+  uuid: Schema.optional(Schema.Unknown),
+  parentUuid: Schema.optional(Schema.Unknown),
+  entrypoint: Schema.optional(Schema.Unknown),
+  promptSource: Schema.optional(Schema.Unknown),
+  turnOrigin: Schema.optional(Schema.Unknown),
+  origin: Schema.optional(Schema.Unknown),
+  attachment: Schema.optional(Schema.Unknown),
+  message: Schema.optional(Schema.Unknown),
+  accountUuid: Schema.optional(Schema.Unknown),
+  organizationUuid: Schema.optional(Schema.Unknown),
+});
+const decodeOrigin = Schema.decodeUnknownOption(RecordOrigin);
+
+// Undefined follows parent
+function sentFromTerminal(record: typeof RecordOrigin.Type): boolean | undefined {
+  const queued =
+    Predicate.isObject(record.attachment) && record.attachment.type === "queued_command"
+      ? record.attachment
+      : undefined;
+  const origin = queued === undefined ? record.origin : queued.origin;
+  if (Predicate.isObject(origin) && origin.kind === "human") return true;
+  if (record.promptSource === "sdk" || record.turnOrigin === "sdk") return false;
+  // T3 names no origin
+  return queued?.commandMode === "prompt" && origin === undefined ? false : undefined;
+}
 
 interface TranscriptFile extends AgentSessionScanner.ClaudeHome {
   readonly filePath: string;
@@ -92,7 +119,11 @@ interface TranscriptFile extends AgentSessionScanner.ClaudeHome {
 
 interface KeyedMessage {
   readonly key: string;
-  readonly entrypoint: unknown;
+  readonly inTerminal: boolean;
+  // Terminal opened from T3
+  readonly inherited: boolean;
+  readonly typed: boolean;
+  readonly replyId: string | undefined;
   readonly message: AgentSessionScanner.AgentSessionThreadMessage;
 }
 
@@ -139,6 +170,27 @@ export const make = Effect.gen(function* () {
     { readonly untilMs: number; readonly match: AgentSessionScanner.AgentSessionProjectMatch }
   >();
   const signedIn = new Map<string, { readonly untilMs: number; readonly owner: string }>();
+  // True inside terminal turns
+  const knownRecords = new Map<string, boolean>();
+
+  const followTurn = (record: typeof RecordOrigin.Type, before: boolean): boolean => {
+    const { entrypoint, parentUuid, uuid } = record;
+    if (typeof uuid !== "string") return before;
+    const known = typeof parentUuid === "string" ? knownRecords.get(parentUuid) : undefined;
+    const inTerminal =
+      entrypoint === "t3-code"
+        ? (sentFromTerminal(record) ?? known ?? before)
+        : record.type === undefined && (known ?? before);
+    knownRecords.set(uuid, inTerminal);
+    return inTerminal;
+  };
+
+  const forgetOldRecords = Effect.sync(() => {
+    for (const uuid of knownRecords.keys()) {
+      if (knownRecords.size <= MAX_KNOWN_RECORDS) return;
+      knownRecords.delete(uuid);
+    }
+  });
 
   const readRecords = Effect.fnUntraced(function* (
     file: FileSystem.File,
@@ -156,7 +208,10 @@ export const make = Effect.gen(function* () {
         for (let start = 0; start < length;) {
           const end = contents.indexOf(10, start);
           const line = contents.subarray(start, end);
-          if (mayMatter(line)) records.push(...Option.toArray(decodeJson(line.toString())));
+          const record = mayMatter(line)
+            ? Option.getOrUndefined(decodeJson(line.toString()))
+            : readLink(line);
+          if (record !== undefined) records.push(record);
           start = end + 1;
         }
         return { endOffset: offset + length, records };
@@ -235,6 +290,7 @@ export const make = Effect.gen(function* () {
     let cwd: string | null = null;
     let owner: string | undefined;
     let endOffset = 0;
+    let inTerminal = false;
     const tailHash = yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* fileSystem.open(filePath, { flag: "r" });
@@ -248,6 +304,7 @@ export const make = Effect.gen(function* () {
             if (origin?.type === "session-owner") {
               owner = `${origin.accountUuid}\0${origin.organizationUuid}`;
             }
+            if (origin !== null) inTerminal = followTurn(origin, inTerminal);
             if (origin?.type === "user" || origin?.type === "assistant") {
               // Older versions omit entrypoint
               isChat ??= origin.entrypoint === undefined || origin.entrypoint === "cli";
@@ -290,6 +347,7 @@ export const make = Effect.gen(function* () {
             size: endOffset,
             tailHash,
             syncedTitle: thread.title,
+            inTerminal,
             provider: "claudeAgent",
             providerInstanceId,
             providerSessionId: sessionId,
@@ -300,32 +358,47 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const readMessages = (values: ReadonlyArray<unknown>, fallbackTimestamp: string) => {
+  const readMessages = (
+    values: ReadonlyArray<unknown>,
+    fallbackTimestamp: string,
+    before: boolean,
+  ) => {
+    let inTerminal = before;
     const messages: Array<KeyedMessage> = [];
     const titles: Array<string> = [];
     let customTitle: string | undefined;
     let contextTokens: number | null | undefined;
     for (const value of values) {
       const origin = Option.getOrNull(decodeOrigin(value));
+      if (origin === null) continue;
+      inTerminal = followTurn(origin, inTerminal);
+      const inherited = origin.entrypoint === "t3-code";
+      if (inherited && !inTerminal) continue;
       const record = AgentSessionScanner.readClaudeRecord(value, fallbackTimestamp);
-      if (origin === null || record === null || origin.entrypoint === "t3-code") continue;
+      if (record === null) continue;
       if (record.title !== undefined) titles.push(record.title);
       customTitle = record.customTitle ?? customTitle;
       if (record.contextTokens !== undefined) contextTokens = record.contextTokens;
       if (record.message !== null && typeof origin.uuid === "string") {
         messages.push({
           key: origin.uuid,
-          entrypoint: origin.entrypoint,
+          inTerminal: inherited || origin.entrypoint === "cli",
+          inherited,
+          typed: sentFromTerminal(origin) === true,
+          replyId:
+            Predicate.isObject(origin.message) && typeof origin.message.id === "string"
+              ? origin.message.id
+              : undefined,
           message: record.message,
         });
       }
     }
-    return { messages, titles, title: customTitle ?? titles.at(-1), contextTokens };
+    return { messages, titles, title: customTitle ?? titles.at(-1), contextTokens, inTerminal };
   };
 
   const addRecords = Effect.fn("ClaudeSessionSync.addRecords")(function* (
     threadId: ThreadId,
-    read: ReturnType<typeof readMessages>,
+    read: Omit<ReturnType<typeof readMessages>, "inTerminal">,
     syncedTitle: string | undefined,
     reread: boolean,
   ) {
@@ -341,13 +414,42 @@ export const make = Effect.gen(function* () {
     const createdAtMs = DateTime.toEpochMillis(thread.createdAt);
     // Own turns already stored
     const seen = new Set<string>();
-    const messages = read.messages.filter(({ key, entrypoint, message }) => {
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return !startedHere || (entrypoint === "cli" && Date.parse(message.createdAt) > createdAtMs);
+    const own = read.messages.some(({ inherited }) => inherited)
+      ? stored.filter(({ id }) => !id.startsWith(`${threadId}:`))
+      : [];
+    // T3 wakeups follow too
+    const isOwn = ({ key, replyId, message, typed }: KeyedMessage) =>
+      !typed &&
+      own.some(({ id, role, text }) =>
+        message.role === "user"
+          ? role === "user" && text.trim() === message.text.trim()
+          : id.includes(key) || (replyId !== undefined && id.includes(replyId)),
+      );
+    const messages = read.messages.filter((entry) => {
+      if (seen.has(entry.key)) return false;
+      seen.add(entry.key);
+      if (entry.inherited && isOwn(entry)) return false;
+      return (
+        !startedHere || (entry.inTerminal && Date.parse(entry.message.createdAt) > createdAtMs)
+      );
     });
     const storedIds = new Set<string>(stored.map(({ id }) => id));
-    let added = messages.filter(({ key }) => !storedIds.has(`${threadId}:${key}`));
+    const contentKeys = new Set(
+      messages.some(({ inherited }) => inherited)
+        ? stored.map(({ role, text, createdAt }) =>
+            messageKey(role, text, DateTime.toEpochMillis(createdAt)),
+          )
+        : [],
+    );
+    let added = messages.filter(
+      ({ key, inherited, message }) =>
+        !storedIds.has(`${threadId}:${key}`) &&
+        // Imports lack record ids
+        !(
+          inherited &&
+          contentKeys.has(messageKey(message.role, message.text, Date.parse(message.createdAt)))
+        ),
+    );
     // Refills capped imports
     const refills =
       reread &&
@@ -424,6 +526,13 @@ export const make = Effect.gen(function* () {
       });
     }
     for (const entry of added) {
+      const createdMs = Date.parse(entry.message.createdAt);
+      // Late finds keep order
+      const runOrdinal = entry.inherited
+        ? runs.findLast(
+            ({ startedAt }) => startedAt !== null && DateTime.toEpochMillis(startedAt) <= createdMs,
+          )?.ordinal
+        : undefined;
       const messageEvents = ImportedHistory.importedMessageEvents({
         prefix: AgentSessionImporter.IMPORT_EVENT_PREFIX,
         threadId,
@@ -438,7 +547,9 @@ export const make = Effect.gen(function* () {
             threadId,
             turnItemId: event.payload.id,
             runId: null,
-            placement: "newest_run",
+            ...(runOrdinal === undefined
+              ? { placement: "newest_run" as const }
+              : { runOrdinal, keepExisting: true }),
           });
         }
         events.push(
@@ -539,7 +650,7 @@ export const make = Effect.gen(function* () {
       Effect.scoped(
         Effect.gen(function* () {
           const source = yield* findSource(threadId, filePath);
-          if (source !== undefined && isUnchanged(source, identity)) return;
+          if (source?.inTerminal !== undefined && isUnchanged(source, identity)) return;
           const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
           const account = transcript.accounts.find(
             ({ providerInstanceId }) => providerInstanceId === thread.providerInstanceId,
@@ -557,6 +668,7 @@ export const make = Effect.gen(function* () {
             source.size <= identity.size &&
             source.tailHash === (yield* readTailHash(file, source.size));
           let syncedTitle = source?.syncedTitle;
+          let inTerminal = isAppended && source.inTerminal === true;
           const record = Effect.fnUntraced(function* (size: number) {
             const tailHash = yield* readTailHash(file, size);
             if (source === undefined) yield* persistRuntime(thread, sessionId, now);
@@ -570,10 +682,27 @@ export const make = Effect.gen(function* () {
                 size,
                 ...(tailHash === undefined ? {} : { tailHash }),
                 ...(syncedTitle === undefined ? {} : { syncedTitle }),
+                inTerminal,
               },
             });
           });
-          let offset = isAppended ? source.size : 0;
+          let offset = 0;
+          // Fills older sync gaps
+          while (isAppended && source.inTerminal === undefined && offset < source.size) {
+            const block = yield* readRecords(file, offset, BLOCK_BYTES);
+            if (block === null) break;
+            const read = readMessages(block.records, fallbackTimestamp, inTerminal);
+            const messages = read.messages.filter(({ inherited }) => inherited);
+            yield* addRecords(
+              threadId,
+              { messages, titles: [], title: undefined, contextTokens: undefined },
+              undefined,
+              false,
+            );
+            offset = block.endOffset;
+            inTerminal = read.inTerminal;
+          }
+          offset = isAppended ? source.size : 0;
           const whole = { messages: [], titles: [] } as {
             messages: Array<KeyedMessage>;
             titles: Array<string>;
@@ -583,8 +712,9 @@ export const make = Effect.gen(function* () {
           while (offset < identity.size) {
             const block = yield* readRecords(file, offset, BLOCK_BYTES);
             if (block === null) break;
-            const read = readMessages(block.records, fallbackTimestamp);
+            const read = readMessages(block.records, fallbackTimestamp, inTerminal);
             offset = block.endOffset;
+            inTerminal = read.inTerminal;
             if (isAppended) {
               syncedTitle = yield* addRecords(threadId, read, syncedTitle, false);
               if (offset < identity.size) yield* record(offset);
@@ -611,6 +741,7 @@ export const make = Effect.gen(function* () {
 
   const syncSafely = (transcript: TranscriptFile) =>
     syncTranscript(transcript).pipe(
+      Effect.ensuring(forgetOldRecords),
       oneAtATime.withPermits(1),
       Effect.catch((cause) =>
         Effect.logWarning("Could not sync a Claude Code session", {
@@ -631,6 +762,11 @@ export const make = Effect.gen(function* () {
         }
       }
     }
+    const [firstRun] = yield* sql<{ readonly at: string | null }>`
+      SELECT MIN(requested_at) AS "at" FROM orchestration_v2_projection_runs
+    `.pipe(NodeSqliteClient.readOnly);
+    // T3 opened none earlier
+    const firstRunMs = Date.parse(firstRun?.at ?? "");
     const missed: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
     for (const directory of yield* fileSystem.readDirectory(projectsDir)) {
       const names = yield* fileSystem
@@ -643,7 +779,9 @@ export const make = Effect.gen(function* () {
         if (stats === null) continue;
         const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
         const source = recorded.get(name);
-        if (source === undefined || !isUnchanged(source, identity)) {
+        const isUnchecked =
+          source?.inTerminal === undefined && (identity.mtimeMs ?? 0) >= firstRunMs;
+        if (source === undefined || isUnchecked || !isUnchanged(source, identity)) {
           missed.push({ filePath, mtimeMs: identity.mtimeMs ?? 0 });
         }
       }
