@@ -323,6 +323,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     let key = "";
     let fromSnapshot: OlderSettled | null = null;
     let lastRead: OlderSettled | null = null;
+    // The snapshot counts hidden chats too, so once a filtered count is read it stands in for it.
+    let filteredCounts: OlderSettled["counts"] | null = null;
     let lastReadPage: OrchestrationV2OlderSettledThreadsPage | null = null;
     return Atom.make((get): OlderSettled | null => {
       const state = shellStateValue(get(shellStateAtom(environmentId)));
@@ -333,11 +335,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         fromSnapshot = {
           before: cut.before,
           beforeMs: DateTime.toEpochMillis(DateTime.makeUnsafe(cut.before)),
-          // The snapshot counts hidden chats too, so a filtered count keeps its last read.
-          counts:
-            excluded.length === 0
-              ? countsOf(cut)
-              : ((lastRead ?? fromSnapshot)?.counts ?? new Map<ProjectId, number>()),
+          counts: filteredCounts ?? countsOf(cut),
         };
       }
       // Most shell updates move only the cursor; the key needs new rows or removals.
@@ -381,6 +379,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
       if (read !== null && read !== lastReadPage) {
         lastReadPage = read;
         lastRead = { ...fromSnapshot, counts: countsOf(read) };
+        if (excluded.length > 0) filteredCounts = lastRead.counts;
       }
       return lastRead ?? fromSnapshot;
     }).pipe(Atom.withLabel(`environment-older-settled:${countedKey}`));
