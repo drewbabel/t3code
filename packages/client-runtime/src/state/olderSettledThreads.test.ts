@@ -528,7 +528,7 @@ describe("createOlderSettledThreadAtoms", () => {
       // A search reads only the cut, which no patch moves.
       unmount();
       registry.mount(atoms.beforeAtom(environmentId));
-      patch("pre-cut", 7, { settledOverride: null, settledAt: null });
+      patch("running", 7, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
       yield* TestClock.adjust("500 millis");
       expect(registry.get(atoms.beforeAtom(environmentId))).toBe(before);
       expect(requests).toHaveLength(1);
