@@ -409,12 +409,20 @@ def thread_count(connection):
 
 
 def read_database(path, statement, *values, unused=False):
-    kind = "immutable=1" if unused else "mode=ro"
+    kind = "mode=ro&immutable=1" if unused else "mode=ro"
     connection = sqlite3.connect(f"file:{path}?{kind}", uri=True, timeout=5)
     try:
         return connection.execute(statement, values).fetchall()
     finally:
         connection.close()
+
+
+def holds_chats(path):
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as saved:
+            return saved.execute("pragma quick_check").fetchone()[0] == "ok" and thread_count(saved) > 0
+    except sqlite3.Error:
+        return False
 
 
 def answers(port, child, seconds):
@@ -899,8 +907,8 @@ def undo(only_look):
         raise Stop(f"there is nothing to undo in {BASE}/saved")
     place = kept[-1]
     verify(f"{place}/old.app")
-    if read_database(f"{place}/userdata/{DATABASE}", "pragma quick_check", unused=True)[0][0] != "ok":
-        raise Stop(f"the saved chats in {place} are damaged, so nothing was changed")
+    if not holds_chats(f"{place}/userdata/{DATABASE}"):
+        raise Stop(f"the saved chats in {place} are missing or damaged, so nothing was changed")
     print(f"{leaving(place)}.")
     print(f"They are not deleted: the undo keeps them in {place}, in a folder named replaced- and the time")
     if only_look:
