@@ -73,6 +73,31 @@ describe("subscriptionUsageSnapshot", () => {
     expect(JSON.stringify(snapshot)).not.toContain("alice@example.com");
   });
 
+  it("shows a provider's first account, not an average of its accounts", () => {
+    const checkedAt = "2026-12-01T10:00:00.000Z";
+    const account = (displayName: string, remainingUsedPercent: number) =>
+      presentation({
+        driver: "claudeAgent",
+        checkedAt,
+        remainingUsedPercent,
+        email: `${displayName}@example.com`,
+        displayName,
+      });
+    const snapshot = buildSubscriptionUsageSnapshot(
+      new Map([
+        ["env-1", account("Work", 40)],
+        ["env-2", account("Me", 90)],
+      ]) as never,
+      "t3nitro://settings/usage?tab=limits",
+    );
+
+    expect(snapshot.providers).toHaveLength(1);
+    expect(snapshot.providers[0]?.windows[0]).toMatchObject({
+      remaining: 60,
+      accounts: [{ name: "Work", remaining: 60 }],
+    });
+  });
+
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {
     const refresh = vi.fn(async (_id: string) => undefined);
     const run = createWidgetRefresher(refresh);

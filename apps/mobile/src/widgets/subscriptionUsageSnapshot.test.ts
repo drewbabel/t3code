@@ -83,6 +83,23 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
   });
+  it("shows a provider's first account, not an average of its accounts", () => {
+    const account = (name: string, usedPercent: number, checkedAt: string) =>
+      provider({
+        instanceId: ProviderInstanceId.make(`codex_${name}`),
+        displayName: name,
+        auth: { status: "authenticated", email: `${name}@example.com` },
+        usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
+      });
+    const work = account("Work", 40, checkedAt);
+    const me = account("Me", 90, new Date(now - 60_000).toISOString());
+    const both = buildSubscriptionUsageSnapshot(presentations([work, me]), deepLink);
+    expect(both).toEqual(buildSubscriptionUsageSnapshot(presentations([work]), deepLink));
+    expect(both.providers[0]?.windows[0]).toMatchObject({
+      remaining: 60,
+      accounts: [{ name: "Work", remaining: 60 }],
+    });
+  });
   it("extends widget expiry after unchanged polls via check-stamp deltas without resending catalogs", () => {
     const farReset = "2026-09-05T18:00:00.000Z";
     const models = Array.from({ length: 20 }, (_, index) => ({
