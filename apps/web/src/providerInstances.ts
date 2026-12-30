@@ -141,15 +141,21 @@ export function applyProviderInstanceSettings(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return entries.map((entry) => {
+  const scoped = entries.map((entry) => {
     const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
-    const automatic = picksAutomatically(settings, entry);
     return applyProviderInstanceBranding(
-      enabled === entry.enabled && automatic === entry.picksAutomatically
-        ? entry
-        : { ...entry, enabled, picksAutomatically: automatic },
+      enabled === entry.enabled ? entry : { ...entry, enabled },
       settings,
     );
+  });
+  const hasShownAccount = scoped.some(
+    (entry) => picksAutomatically(settings, entry) && isUsableProviderInstanceEntry(entry),
+  );
+  return scoped.map((entry) => {
+    const automatic = !hasShownAccount || picksAutomatically(settings, entry);
+    return automatic === entry.picksAutomatically
+      ? entry
+      : { ...entry, picksAutomatically: automatic };
   });
 }
 
@@ -239,6 +245,9 @@ export function getDefaultProviderInstanceModel(
 const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
   entry.enabled && entry.isAvailable;
 
+const isUsableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
+  isSelectableProviderInstanceEntry(entry) && entry.status !== "error";
+
 export function resolveSelectableProviderInstanceEntry(
   entries: ReadonlyArray<ProviderInstanceEntry>,
   instanceId: ProviderInstanceId | undefined,
@@ -250,10 +259,7 @@ export function resolveSelectableProviderInstanceEntry(
     }
   }
   const automatic = entries.filter((entry) => entry.picksAutomatically !== false);
-  return (
-    automatic.find(isProviderInstanceHealthy) ??
-    automatic.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
-  );
+  return automatic.find(isProviderInstanceHealthy) ?? automatic.find(isUsableProviderInstanceEntry);
 }
 
 export function resolveSelectableProviderInstance(
