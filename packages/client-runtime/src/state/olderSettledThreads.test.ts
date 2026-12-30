@@ -237,13 +237,15 @@ const makeAtoms = Effect.fn(function* () {
     [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: reply,
     [ORCHESTRATION_V2_WS_METHODS.searchThreads]: reply,
   } as unknown as WsRpcProtocolClient;
-  const session = {
-    client,
-    initialConfig: Effect.succeed({} as never),
-    ready: Effect.void,
-    probe: Effect.void,
-    closed: Effect.never,
-  } as unknown as RpcSession.RpcSession;
+  const newSession = () =>
+    ({
+      client,
+      initialConfig: Effect.succeed({} as never),
+      ready: Effect.void,
+      probe: Effect.void,
+      closed: Effect.never,
+    }) as unknown as RpcSession.RpcSession;
+  const session = yield* SubscriptionRef.make(Option.some(newSession()));
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
     state: yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -254,7 +256,7 @@ const makeAtoms = Effect.fn(function* () {
       attempt: 1,
       generation: 1,
     }),
-    session: yield* SubscriptionRef.make(Option.some(session)),
+    session,
     prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
     connect: Effect.void,
     disconnect: Effect.void,
@@ -297,6 +299,7 @@ const makeAtoms = Effect.fn(function* () {
     ),
     hiddenInstances,
     registry,
+    reconnect: Effect.suspend(() => SubscriptionRef.set(session, Option.some(newSession()))),
     setShell: (state: Partial<EnvironmentShellState>) =>
       registry.set(shellState, AsyncResult.success({ ...EMPTY_SHELL_STATE, ...state })),
     // The first value that passes, from a subscription.
@@ -580,6 +583,44 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(requests).toHaveLength(2);
       yield* TestClock.adjust("1 millis");
       expect(requests).toHaveLength(3);
+    }),
+  );
+
+  it.effect("counts once on a reconnect with an account hidden", () =>
+    Effect.gen(function* () {
+      const { replies, requestLog, atoms, registry, hiddenInstances, reconnect, setShell, until } =
+        yield* makeAtoms();
+      const snapshot = shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 });
+      const page = {
+        snapshotSequence: 3,
+        threads: [],
+        counts: [{ projectId: project, count: 12 }],
+      };
+      setShell({ snapshot, generation: 1 });
+      registry.set(hiddenInstances, [ProviderInstanceId.make("claude_work")]);
+      const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 1 }]);
+      registry.mount(shelf);
+      const limits = Effect.fn(function* (count: number) {
+        const taken = yield* Queue.takeN(requestLog, count);
+        return taken.map(({ input }) => (input as { readonly limit: number }).limit).sort();
+      });
+      yield* Queue.offerAll(replies, [Effect.succeed(page), Effect.succeed(page)]);
+      expect(yield* limits(2)).toEqual([0, 25]);
+      yield* until(
+        shelf,
+        (shown) =>
+          shown.get(environmentId)?.pages.reads.length === 1 &&
+          shown.get(environmentId)?.older?.counts.get(project) === 12,
+      );
+
+      // The new session's page read runs at once; the count read waits for the snapshot.
+      yield* reconnect;
+      expect(yield* limits(1)).toEqual([25]);
+      yield* TestClock.adjust("100 millis");
+      setShell({ snapshot, generation: 2 });
+      expect(yield* limits(2)).toEqual([0, 25]);
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Queue.size(requestLog)).toBe(0);
     }),
   );
 });
