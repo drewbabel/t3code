@@ -119,7 +119,7 @@ it.live(
 
       let lookups = 0;
       const levels: Array<string> = [];
-      const findWithoutPs = yield* makeFind.pipe(
+      const makeFindWithoutPs = makeFind.pipe(
         Effect.provideService(AgentScope.AgentScope, {
           ...AgentScope.AgentScope.defaultValue(),
           processes: {
@@ -138,6 +138,7 @@ it.live(
           }),
         ),
       );
+      const findWithoutPs = yield* makeFindWithoutPs;
       const logger = Logger.make(({ logLevel }) => {
         levels.push(logLevel);
       });
@@ -145,6 +146,11 @@ it.live(
         expect(yield* findWithoutPs(OWN_SESSION_ID)).toBeUndefined();
         expect({ lookups, levels }).toEqual({ lookups: 0, levels: [] });
         expect(yield* findWithoutPs(SESSION_ID)).toBeUndefined();
+        expect({ lookups, levels }).toEqual({ lookups: 1, levels: ["Warn"] });
+        const findOnWindows = yield* makeFindWithoutPs.pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+        expect(yield* findOnWindows(SESSION_ID)).toBeUndefined();
         expect({ lookups, levels }).toEqual({ lookups: 1, levels: ["Warn"] });
       }).pipe(Effect.provide(Logger.layer([logger])));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
