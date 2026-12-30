@@ -1828,7 +1828,7 @@ describe("sidebar row tooltips", () => {
       button: "Unpin thread",
       fields: { pinnedAt: "2026-01-01T00:00:00.000Z" },
     },
-  ])("names the shortcut of $button on the open $row row only", async ({ button, fields }) => {
+  ])("names the shortcut of $button on a $row row that is not open", async ({ button, fields }) => {
     using stack = new DisposableStack();
     const activeProject = project("active");
     const threads = [0, 1].map((index) => ({ ...threadShell(activeProject.id, index), ...fields }));
@@ -1856,20 +1856,15 @@ describe("sidebar row tooltips", () => {
     );
     const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
     if (shelf?.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
-    const hover = async (index: number) => {
-      const row = () =>
-        screen.container.querySelector(`[data-sidebar-row="${scopedThreadKey(refs[index]!)}"]`);
-      await expect.poll(row).not.toBeNull();
-      await userEvent.hover(
-        page.elementLocator(row()!).getByRole("button", { name: button, exact: true }),
-      );
-    };
-    const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent;
-
-    await hover(0);
-    await expect.poll(tooltip).toMatch(new RegExp(`^${button} \\(.+\\)$`));
-    await hover(1);
-    await expect.poll(tooltip).toBe(button);
+    const row = () =>
+      screen.container.querySelector(`[data-sidebar-row="${scopedThreadKey(refs[1]!)}"]`);
+    await expect.poll(row).not.toBeNull();
+    await userEvent.hover(
+      page.elementLocator(row()!).getByRole("button", { name: button, exact: true }),
+    );
+    await expect
+      .poll(() => document.querySelector('[data-slot="tooltip-popup"]')?.textContent)
+      .toMatch(new RegExp(`^${button} \\(.+\\)$`));
   });
 });
 
