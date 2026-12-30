@@ -440,7 +440,7 @@ describe("createOlderSettledThreadAtoms", () => {
       const shelf = atoms.shelfAtom([{ scope: { environmentId, projectIds: null }, pages: 1 }]);
       const counted = () => registry.get(shelf).get(environmentId)?.older?.counts.get(project);
       registry.mount(shelf);
-      expect(counted()).toBeUndefined();
+      expect(counted()).toBe(30);
       const page = { snapshotSequence: 3, threads: [row("own", { settledDay: 9 })], counts: [] };
       const read = [
         { limit: 0, excludeInstanceIds: [seat] },
@@ -453,7 +453,7 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(requests).toMatchObject(read);
       expect(registry.get(atoms.olderSettledAtom(environmentId))?.counts.get(project)).toBe(30);
 
-      // A reconnect shows the last count until its own arrives.
+      // A reconnect shows the last filtered count until its own arrives.
       setShell({ snapshot, generation: 2 });
       expect(counted()).toBe(12);
       yield* Queue.offer(replies, countOf(11));
