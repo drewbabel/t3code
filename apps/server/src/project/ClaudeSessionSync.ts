@@ -8,24 +8,20 @@ import type {
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
-import * as Queue from "effect/Queue";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -36,18 +32,17 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as ClaudeResetCredits from "../provider/claudeResetCredits.ts";
-import { forkParked } from "../serverActivation.ts";
+import { forkParked, withoutParentSpan } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 
-const SETTLE_DELAY = "500 millis";
-const WATCH_RETRY_DELAY = "1 minute";
-const MAX_WATCH_RETRIES = 60;
 // Window loads first
 const CATCH_UP_DELAY = "2 seconds";
+const SEND_WAIT = "3 seconds";
+const STAT_CONCURRENCY = 32;
 const MAX_REST = Duration.seconds(5);
 const HEAD_BLOCK_BYTES = 128 * 1024;
 const BLOCK_BYTES = 1024 * 1024;
@@ -57,7 +52,6 @@ const TAIL_BYTES = 4 * 1024;
 // About 10 MB
 const MAX_KEPT_TURNS = 100_000;
 const ACTIVE_THREAD_MS = Duration.toMillis("1 day");
-const PROJECT_RETRY_MS = Duration.toMillis("5 minutes");
 const FOLDER_CACHE_MS = Duration.toMillis("1 minute");
 const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const TRANSCRIPT_PATH =
@@ -181,6 +175,20 @@ const isUnchanged = (source: AgentSessionImportSource, identity: TranscriptIdent
   source.mtimeMs === identity.mtimeMs &&
   String(source.inode) === String(identity.inode);
 
+const isSynced = (source: AgentSessionImportSource, identity: TranscriptIdentity) =>
+  source.inTerminal !== undefined && isUnchanged(source, identity);
+
+const newestFirst = (left: TranscriptIdentity, right: TranscriptIdentity) =>
+  (right.mtimeMs ?? 0) - (left.mtimeMs ?? 0);
+
+export const ClaudeSessionSync = Context.Reference<{
+  readonly start: (threadId: ThreadId) => Effect.Effect<void>;
+  // Gives up after SEND_WAIT
+  readonly finish: (threadId: ThreadId) => Effect.Effect<void>;
+}>("t3/project/ClaudeSessionSync", {
+  defaultValue: () => ({ start: () => Effect.void, finish: () => Effect.void }),
+});
+
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -196,8 +204,7 @@ export const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const projectFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const sql = yield* SqlClient.SqlClient;
-  const oneAtATime = yield* Semaphore.make(1);
-  const skipUntilMs = new Map<string, number>();
+  const running = yield* FiberMap.make<ThreadId>();
   const folders = new Map<
     string,
     { readonly untilMs: number; readonly match: AgentSessionScanner.AgentSessionProjectMatch }
@@ -336,13 +343,9 @@ export const make = Effect.gen(function* () {
         return yield* readTailHash(file, endOffset);
       }),
     );
-    if (isChat === false) skipUntilMs.set(filePath, Infinity);
     if (isChat !== true || tailHash === undefined) return;
     const account = yield* findAccount(transcript, owner, now);
-    if (account?.showChats === false) {
-      skipUntilMs.set(filePath, Infinity);
-      return;
-    }
+    if (account?.showChats === false) return;
     const providerInstanceId = account?.providerInstanceId ?? transcript.providerInstanceId;
     const thread = reader.finish({
       providerInstanceId,
@@ -350,9 +353,7 @@ export const make = Effect.gen(function* () {
       mtimeMs: identity.mtimeMs ?? now,
     });
     if (thread === null) return;
-    const folder = yield* findFolder(cwd, now).pipe(
-      Effect.tapError(() => Effect.sync(() => skipUntilMs.set(filePath, now + PROJECT_RETRY_MS))),
-    );
+    const folder = yield* findFolder(cwd, now);
     if (folder.projectId === null) return;
     yield* importer.importRecentAgentThreads(
       { projectId: folder.projectId },
@@ -702,6 +703,14 @@ export const make = Effect.gen(function* () {
     return nextTitle === title ? title : syncedTitle;
   });
 
+  const readIdentity = (filePath: string) =>
+    fileSystem.stat(filePath).pipe(
+      Effect.map((stats) =>
+        stats.type === "File" ? AgentSessionScanner.transcriptIdentity(filePath, stats) : null,
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+
   // Expression matches index
   const findOwner = (sessionId: string) =>
     sql<{ readonly threadId: string }>`
@@ -716,22 +725,16 @@ export const make = Effect.gen(function* () {
         ) = ${sessionId}
       ORDER BY rowid
       LIMIT 1
-    `.pipe(NodeSqliteClient.readOnly);
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map(([owner]) => (owner === undefined ? undefined : ThreadId.make(owner.threadId))),
+    );
 
-  const findThread = Effect.fnUntraced(function* (sessionId: string) {
-    const imported = yield* runtimes.findImported(CLAUDE_DRIVER, sessionId);
-    if (Option.isSome(imported)) return imported.value.threadId;
-    const [owner] = yield* findOwner(sessionId);
-    return owner === undefined ? undefined : ThreadId.make(owner.threadId);
-  });
-
-  const findSource = (threadId: ThreadId, filePath: string) =>
+  const findCopies = (threadId: ThreadId, filePath: string) =>
     Effect.map(runtimes.find(threadId), (runtime) =>
-      Option.isNone(runtime)
-        ? undefined
-        : importedSources(runtime.value.runtimePayload).findLast(
-            (source) => path.basename(source.filePath) === path.basename(filePath),
-          ),
+      importedSources(Option.getOrUndefined(runtime)?.runtimePayload).filter(
+        (source) => path.basename(source.filePath) === path.basename(filePath),
+      ),
     );
 
   const persistRuntime = (thread: OrchestrationV2AppThread, sessionId: string, now: number) =>
@@ -754,26 +757,31 @@ export const make = Effect.gen(function* () {
     now: number,
   ) {
     const { filePath, accounts } = transcript;
-    const stats = Option.getOrNull(yield* Effect.option(fileSystem.stat(filePath)));
-    if (stats === null || stats.type !== "File") return true;
-    const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
-    const source = yield* findSource(threadId, filePath);
-    if (source?.inTerminal !== undefined && isUnchanged(source, identity)) return true;
+    const identity = yield* readIdentity(filePath);
+    if (identity === null) return true;
+    const copies = yield* findCopies(threadId, filePath);
+    const source = copies.findLast((copy) => copy.filePath === filePath) ?? copies.at(-1);
+    if (source !== undefined && isSynced(source, identity)) return true;
     const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
     const account = accounts.find(
       (entry) => entry.providerInstanceId === thread.providerInstanceId,
     );
-    if (thread.deletedAt !== null || account?.showChats === false) {
-      skipUntilMs.set(filePath, Infinity);
-      return true;
-    }
-    const read = yield* readChanges(identity, source, now);
+    if (thread.deletedAt !== null || account?.showChats === false) return true;
+    const changes = yield* readChanges(identity, source, now);
+    // Its title is stale
+    const isOlderCopy = copies.some(
+      (copy) =>
+        copy.filePath !== filePath &&
+        String(copy.inode) !== String(identity.inode) &&
+        (copy.mtimeMs ?? 0) >= (identity.mtimeMs ?? 0),
+    );
+    const read = isOlderCopy ? { ...changes, title: undefined, contextTokens: undefined } : changes;
     return yield* threadCommands.withLock(
       threadId,
       Effect.gen(function* () {
         const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
         if (thread.deletedAt !== null) return true;
-        if (!Equal.equals(yield* findSource(threadId, filePath), source)) return false;
+        if (!Equal.equals(yield* findCopies(threadId, filePath), copies)) return false;
         const syncedTitle = yield* addRecords(threadId, read, source?.syncedTitle);
         const sessionId = path.basename(filePath, ".jsonl");
         if (source === undefined) yield* persistRuntime(thread, sessionId, now);
@@ -798,26 +806,21 @@ export const make = Effect.gen(function* () {
 
   const syncTranscript = Effect.fn("ClaudeSessionSync.syncTranscript")(function* (
     transcript: TranscriptFile,
+    recordedThreadId?: ThreadId,
   ) {
     const { filePath } = transcript;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    if ((skipUntilMs.get(filePath) ?? 0) > now) return;
-    const stats = Option.getOrNull(yield* Effect.option(fileSystem.stat(filePath)));
-    const sessionId = path.basename(filePath, ".jsonl");
-    if (stats === null || stats.type !== "File") return;
-    const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
-    const threadId = yield* findThread(sessionId);
-    if (threadId === undefined) {
-      yield* importTranscript(transcript, identity, now);
+    const threadId = recordedThreadId ?? (yield* findOwner(path.basename(filePath, ".jsonl")));
+    if (threadId !== undefined) {
+      yield* Effect.repeat(syncChat(transcript, threadId, now), { until: (isDone) => isDone });
       return;
     }
-
-    yield* Effect.repeat(syncChat(transcript, threadId, now), { until: (isDone) => isDone });
+    const identity = yield* readIdentity(filePath);
+    if (identity !== null) yield* importTranscript(transcript, identity, now);
   });
 
-  const syncSafely = (transcript: TranscriptFile) =>
-    syncTranscript(transcript).pipe(
-      oneAtATime.withPermits(1),
+  const syncSafely = (transcript: TranscriptFile, threadId?: ThreadId) =>
+    syncTranscript(transcript, threadId).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Could not sync a Claude Code session", {
           filePath: transcript.filePath,
@@ -826,14 +829,56 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const findMissedTranscripts = Effect.fn("ClaudeSessionSync.findMissedTranscripts")(function* (
-    projectsDir: string,
+  const shownHomes = Effect.gen(function* () {
+    const { syncClaudeSessions } = yield* settingsService.getSettings;
+    return syncClaudeSessions
+      ? (yield* scanner.claudeHomes).filter(({ showChats }) => showChats)
+      : [];
+  });
+
+  const findTranscripts = Effect.fnUntraced(function* (
+    home: AgentSessionScanner.ClaudeHome,
+    only?: { readonly name: string; readonly folder: string | undefined },
   ) {
-    const recorded = new Map<string, AgentSessionImportSource>();
-    for (const runtime of yield* runtimes.list()) {
-      for (const source of importedSources(runtime.runtimePayload)) {
-        if (TRANSCRIPT_PATH.test(source.filePath)) {
-          recorded.set(path.basename(source.filePath), source);
+    const projectsPath = path.join(home.homePath, "projects");
+    if (!(yield* fileSystem.exists(projectsPath))) return [];
+    const projectsDir = yield* fileSystem.realPath(projectsPath);
+    const directories =
+      only?.folder === undefined ? yield* fileSystem.readDirectory(projectsDir) : [only.folder];
+    const filePaths: Array<string> = [];
+    for (const directory of directories) {
+      const names =
+        only === undefined
+          ? yield* fileSystem
+              .readDirectory(path.join(projectsDir, directory))
+              .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))
+          : [only.name];
+      for (const name of names) {
+        if (TRANSCRIPT_PATH.test(name)) filePaths.push(path.join(projectsDir, directory, name));
+      }
+    }
+    const found = yield* Effect.forEach(filePaths, readIdentity, { concurrency: STAT_CONCURRENCY });
+    return found
+      .flatMap((identity) => (identity === null ? [] : [{ ...home, ...identity }]))
+      .sort(newestFirst);
+  });
+
+  const syncChanged = Effect.fn("ClaudeSessionSync.syncChanged")(function* () {
+    const homes = yield* shownHomes;
+    if (homes.length === 0) return;
+    const recorded = new Map<
+      string,
+      { readonly threadId: ThreadId; readonly sources: ReadonlyArray<AgentSessionImportSource> }
+    >();
+    for (const { threadId, runtimePayload } of yield* runtimes.list()) {
+      for (const source of importedSources(runtimePayload)) {
+        const name = path.basename(source.filePath);
+        const known = recorded.get(name);
+        // Sessions can have copies
+        if (known?.threadId === threadId) {
+          recorded.set(name, { threadId, sources: [...known.sources, source] });
+        } else if (known?.sources.some(({ tailHash }) => tailHash !== undefined) !== true) {
+          recorded.set(name, { threadId, sources: [source] });
         }
       }
     }
@@ -842,120 +887,151 @@ export const make = Effect.gen(function* () {
     `.pipe(NodeSqliteClient.readOnly);
     // T3 opened none earlier
     const firstRunMs = Date.parse(firstRun?.at ?? "");
-    const missed: Array<{ readonly filePath: string; readonly mtimeMs: number }> = [];
-    for (const directory of yield* fileSystem.readDirectory(projectsDir)) {
-      const names = yield* fileSystem
-        .readDirectory(path.join(projectsDir, directory))
-        .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
-      for (const name of names) {
-        if (!TRANSCRIPT_PATH.test(name)) continue;
-        const filePath = path.join(projectsDir, directory, name);
-        const stats = Option.getOrNull(yield* Effect.option(fileSystem.stat(filePath)));
-        if (stats === null) continue;
-        const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
-        const source = recorded.get(name);
-        const isUnchecked =
-          source?.inTerminal === undefined && (identity.mtimeMs ?? 0) >= firstRunMs;
-        if (source === undefined || isUnchecked || !isUnchanged(source, identity)) {
-          missed.push({ filePath, mtimeMs: identity.mtimeMs ?? 0 });
+    const found = yield* Effect.forEach(homes, (home) =>
+      findTranscripts(home).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not list Claude Code sessions", {
+            homePath: home.homePath,
+            cause,
+          }),
+        ),
+        Effect.orElseSucceed(() => []),
+      ),
+    );
+    const newest = found.flat().sort(newestFirst);
+    const sessions = Map.groupBy(newest, ({ filePath }) => path.basename(filePath)).values();
+    for (const transcript of [...sessions].flatMap((copies) => copies.reverse())) {
+      const { filePath, homePath, mtimeMs } = transcript;
+      const known = recorded.get(path.basename(filePath));
+      const source = known?.sources.find((entry) => isUnchanged(entry, transcript));
+      const isUnchecked = source?.inTerminal === undefined && (mtimeMs ?? 0) >= firstRunMs;
+      if (source !== undefined && !isUnchecked) continue;
+      // Settings may have changed
+      const home = (yield* shownHomes).find((candidate) => candidate.homePath === homePath);
+      if (home === undefined) continue;
+      // Uses half a core
+      const [duration] = yield* Effect.timed(syncSafely({ ...home, filePath }, known?.threadId));
+      yield* Effect.sleep(Duration.min(duration, MAX_REST));
+    }
+  });
+
+  const syncThread = Effect.fn("ClaudeSessionSync.syncThread")(function* (
+    threadId: ThreadId,
+    isSending: boolean,
+  ) {
+    if (!(yield* settingsService.getSettings).syncClaudeSessions) return;
+    const [chat] = yield* sql<{
+      readonly sessionId: string | null;
+      readonly cwd: string | null;
+      readonly runtimePayload: string | null;
+    }>`
+      SELECT json_extract(session.payload_json, '$.nativeThreadRef.nativeId') AS "sessionId",
+        json_extract(host.payload_json, '$.cwd') AS "cwd",
+        runtime.runtime_payload_json AS "runtimePayload"
+      FROM orchestration_v2_projection_threads AS thread
+      LEFT JOIN orchestration_v2_projection_provider_threads AS session
+        ON session.provider_thread_id = thread.active_provider_thread_id
+        AND session.thread_id = thread.thread_id
+        AND session.driver = ${CLAUDE_DRIVER}
+      LEFT JOIN orchestration_v2_projection_provider_sessions AS host
+        ON host.provider_session_id = session.provider_session_id
+      LEFT JOIN provider_session_runtime AS runtime ON runtime.thread_id = thread.thread_id
+      WHERE thread.thread_id = ${threadId}
+    `.pipe(NodeSqliteClient.readOnly);
+    if (chat === undefined) return;
+    const recorded = importedSources(Option.getOrNull(decodeJson(chat.runtimePayload))).filter(
+      ({ provider }) => provider === "claudeAgent",
+    );
+    const changed = yield* Effect.filter(
+      recorded,
+      (source) =>
+        Effect.map(
+          readIdentity(source.filePath),
+          (identity) => identity !== null && !isSynced(source, identity),
+        ),
+      { concurrency: STAT_CONCURRENCY },
+    );
+    const sessionId = chat.sessionId ?? "";
+    const name = `${sessionId}.jsonl`;
+    const copies = recorded.filter(({ filePath }) => path.basename(filePath) === name);
+    // Claude's own folder name
+    const folder = isSending ? undefined : chat.cwd?.replace(/[^a-zA-Z0-9]/g, "-");
+    const isMissing =
+      folder !== undefined &&
+      !copies.some(({ filePath }) => path.basename(path.dirname(filePath)) === folder);
+    const canSearch =
+      TRANSCRIPT_PATH.test(name) &&
+      (isSending || isMissing) &&
+      (copies.length > 0 || (yield* findOwner(sessionId)) === threadId);
+    if (changed.length === 0 && !canSearch) return;
+    const wanted: Array<{ readonly name: string; readonly folder: string | undefined }> =
+      changed.map(({ filePath }) => ({
+        name: path.basename(filePath),
+        folder: path.basename(path.dirname(filePath)),
+      }));
+    if (canSearch) wanted.push({ name, folder });
+    const found = new Map<string, TranscriptFile & TranscriptIdentity>();
+    for (const home of yield* shownHomes) {
+      for (const only of wanted) {
+        for (const transcript of yield* findTranscripts(home, only)) {
+          if (recorded.some((source) => isSynced(source, transcript))) continue;
+          found.set(transcript.filePath, transcript);
         }
       }
     }
-    return missed.sort((left, right) => right.mtimeMs - left.mtimeMs);
+    // Copies follow in time
+    for (const transcript of [...found.values()].sort(newestFirst).reverse()) {
+      yield* syncSafely(transcript, threadId);
+    }
   });
 
-  const syncHome = Effect.fnUntraced(function* (home: AgentSessionScanner.ClaudeHome) {
-    const projectsDir = yield* fileSystem.realPath(path.join(home.homePath, "projects"));
-    // Accounts may show again
-    skipUntilMs.clear();
-    folders.clear();
-    signedIn.clear();
-    const changed = yield* Queue.unbounded<string>();
-    const watching = yield* Deferred.make<void>();
-    const markWatching = () => Deferred.doneUnsafe(watching, Exit.void);
-    const watch = fileSystem.watch(projectsDir, { recursive: true, onReady: markWatching }).pipe(
-      Stream.runForEach((event) => {
-        const filePath = path.resolve(projectsDir, event.path);
-        return event._tag !== "Remove" &&
-          TRANSCRIPT_PATH.test(filePath) &&
-          path.dirname(path.dirname(filePath)) === projectsDir
-          ? Queue.offer(changed, filePath)
-          : Effect.void;
-      }),
-    );
-    const catchUp = Deferred.await(watching).pipe(
-      Effect.andThen(Effect.sleep(CATCH_UP_DELAY)),
-      Effect.andThen(findMissedTranscripts(projectsDir)),
-      Effect.flatMap(
-        Effect.forEach(
-          ({ filePath }) =>
-            // Uses half a core
-            Effect.timed(syncSafely({ ...home, filePath })).pipe(
-              Effect.flatMap(([duration]) => Effect.sleep(Duration.min(duration, MAX_REST))),
-            ),
-          { discard: true },
+  const run = (threadId: ThreadId, isSending: boolean) =>
+    FiberMap.run(
+      running,
+      threadId,
+      syncThread(threadId, isSending).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not sync a Claude Code session", { threadId, cause }),
         ),
+        withoutParentSpan,
       ),
+      { onlyIfMissing: true },
     );
-    const consume = Effect.gen(function* () {
-      const first = yield* Queue.take(changed);
-      yield* Effect.sleep(SETTLE_DELAY);
-      const filePaths = new Set([first, ...(yield* Queue.clear(changed))]);
-      yield* Effect.forEach(filePaths, (filePath) => syncSafely({ ...home, filePath }), {
-        discard: true,
-      });
-    }).pipe(Effect.forever);
-    yield* Effect.all([watch, catchUp, consume], { concurrency: "unbounded", discard: true });
+
+  const start = (threadId: ThreadId) => Effect.asVoid(run(threadId, false));
+
+  const waitForRun = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const fiber = Option.getOrUndefined(yield* FiberMap.get(running, threadId));
+    if (fiber !== undefined) yield* Fiber.await(fiber);
   });
 
-  const enabledHomes = (settings: ServerSettingsValue) =>
-    settings.syncClaudeSessions
-      ? Effect.map(scanner.claudeHomes, (homes) => homes.filter(({ showChats }) => showChats))
-      : Effect.succeed([]);
-
-  const run = Effect.gen(function* () {
-    const changes = yield* settingsService.subscribeChanges;
-    const current = yield* settingsService.getSettings;
-    yield* Stream.concat(Stream.succeed(current), changes).pipe(
-      Stream.mapEffect(enabledHomes),
-      Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)),
-      Stream.switchMap((homes) =>
-        Stream.fromEffect(
-          Effect.forEach(
-            homes,
-            (home) =>
-              syncHome(home).pipe(
-                Effect.retry({
-                  schedule: Schedule.spaced(WATCH_RETRY_DELAY),
-                  times: MAX_WATCH_RETRIES,
-                }),
-                Effect.catch((cause) =>
-                  Effect.logWarning("Claude Code session sync stopped watching", {
-                    homePath: home.homePath,
-                    cause,
-                  }),
-                ),
-              ),
-            { concurrency: "unbounded", discard: true },
-          ),
-        ),
-      ),
-      Stream.runDrain,
+  const finish = Effect.fn("ClaudeSessionSync.finish")(function* (threadId: ThreadId) {
+    // Started before this send
+    const result = yield* waitForRun(threadId).pipe(
+      Effect.andThen(run(threadId, true)),
+      Effect.andThen(waitForRun(threadId)),
+      Effect.timeoutOption(SEND_WAIT),
     );
-  }).pipe(Effect.scoped);
+    if (Option.isNone(result)) {
+      yield* Effect.logWarning("Sent before the Claude Code session was synced", { threadId });
+    }
+  });
 
-  return { syncTranscript, run };
+  return { finish, start, syncChanged: syncChanged(), syncThread, syncTranscript };
 });
 
-export const layer = Layer.effectDiscard(
+export const layer = Layer.effect(
+  ClaudeSessionSync,
   Effect.gen(function* () {
-    const { run } = yield* make;
+    const { finish, start, syncChanged } = yield* make;
     yield* forkParked(
-      run.pipe(
+      Effect.sleep(CATCH_UP_DELAY).pipe(
+        Effect.andThen(syncChanged),
         Effect.catchCause((cause) =>
           Effect.logWarning("Claude Code session sync stopped", { cause }),
         ),
       ),
     );
+    return { finish, start };
   }),
 ).pipe(Layer.provide(TurnItemPositionStore.layer));

@@ -88,6 +88,7 @@ import { providerTurnCapabilities } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as HistoryReads from "../diagnostics/HistoryReads.ts";
+import { ClaudeSessionSync } from "../project/ClaudeSessionSync.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -1051,19 +1052,24 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const sessionSync = yield* ClaudeSessionSync;
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
     const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
+      // Terminal messages come first
+      Effect.andThen(
+        command.type === "message.dispatch" ? sessionSync.finish(command.threadId) : Effect.void,
+      ),
       Effect.andThen(orchestrator.dispatch(command)),
     );
     if (command.type === "thread.delete" && !command.onlyIfUnused) {
       return Effect.tap(result, () => Effect.sync(() => clearedHolders.delete(command.threadId)));
     }
-    if (!observe || command.type !== "thread.visit" || !command.opened) return result;
+    if (command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(
-      Effect.map((response) => {
-        if (!response.replayed) observe("open", command.threadId);
-        return response;
+      Effect.tap((response) => {
+        if (observe && !response.replayed) observe("open", command.threadId);
+        return sessionSync.start(command.threadId);
       }),
     );
   };
