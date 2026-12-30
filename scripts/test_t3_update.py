@@ -632,6 +632,27 @@ class Swapping(Case):
         self.assertIn("could not be counted", self.quiet(self.tool.undo, False))
         self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
 
+    def test_a_save_without_its_chats_is_not_brought_back(self):
+        self.quiet(self.tool.install, False)
+        path = f"{self.saved()[0]}/userdata/statev2.sqlite"
+
+        def empty():
+            connection = sqlite3.connect(path)
+            connection.execute("delete from orchestration_v2_projection_threads")
+            connection.commit()
+            connection.close()
+
+        for name, harm in (("empty", empty), ("damaged", lambda: write(path, "x")), ("missing", lambda: os.remove(path))):
+            harm()
+            for only_look in (True, False):
+                with self.subTest(f"{name} {only_look}"), self.assertRaisesRegex(self.tool.Stop, "missing or damaged"):
+                    self.quiet(self.tool.undo, only_look)
+        self.assertFalse(os.path.exists(path))
+        with self.assertRaises(sqlite3.Error):
+            self.tool.read_database(path, "select 1 from sqlite_master", unused=True)
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual((self.which(), self.titles()), ("new", ["before"]))
+
     def test_only_a_typed_yes_agrees(self):
         agreed = load(self.root).agreed
         self.enterContext(mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)))
