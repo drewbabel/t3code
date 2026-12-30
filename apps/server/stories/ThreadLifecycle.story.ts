@@ -12,7 +12,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { threadShellFromProjection } from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
   it.effect("rejects settling and expectedEmpty metadata claims while a run is active", () => {
@@ -850,6 +852,96 @@ describe("Spec: Answers while background work goes on", () => {
       answeredAt(t1, 1),
       Story.reconcile("startup"),
       answeredAt(t1, 1),
+    );
+  });
+
+  const restarts = (thread: ThreadId) => [
+    minute,
+    Story.reconcile("startup"),
+    ...Story.turnStarts(thread),
+  ];
+
+  it.effect("takes the run that resumes a reply after a restart, however often", () => {
+    const story = Story.make({ name: "answers-resumed", continueThreadsAfterServerUpdate: true });
+    const t1 = Thread.ref("answers-resumed");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      ...restarts(t1),
+      ...restarts(t1),
+      answeredAt(t1, null),
+      agents(t1, "a"),
+      minute,
+      done(t1),
+      answeredAt(t1, 3),
+      // Its agents died with the restart, so the run that reports them is not a new reply.
+      ...restarts(t1),
+      answeredAt(t1, 3),
+      agents(t1, "b"),
+      done(t1),
+      answeredAt(t1, 3),
+      // Nor is a run another chat started, resumed or not.
+      minute,
+      Story.when(
+        Thread.send(t1, "from another chat", { createdBy: "agent", creationSource: "mcp" }),
+      ),
+      Story.turnStarts(t1, /from another chat/),
+      ...restarts(t1),
+      agents(t1, "c"),
+      done(t1),
+      answeredAt(t1, 3),
+    );
+  });
+
+  it.effect("keeps a resumed answer when the next reply ends on blocked tool calls", () => {
+    const story = Story.make({ name: "answers-denied", continueThreadsAfterServerUpdate: true });
+    const t1 = Thread.ref("answers-denied");
+    return story(
+      Story.runningTurn(t1, "first question"),
+      ...restarts(t1),
+      Story.when(Thread.queue(t1, "second question")),
+      agents(t1, "a"),
+      minute,
+      done(t1),
+      Story.turnStarts(t1, "second question"),
+      agents(t1, "a"),
+      minute,
+      Story.emit(Provider.turnCompleted(t1, { permissionDenied: true })),
+      answeredAt(t1, 2),
+    );
+  });
+
+  it.effect("takes the run that resumes a reply after a usage limit", () => {
+    const story = Story.make({ name: "answers-limited" });
+    const t1 = Thread.ref("answers-limited");
+    // Plans the resume at first, and sends it once the limit has reset.
+    const limitRecovery = Story.when({
+      _tag: "CommandBuilder",
+      label: "usage limit recovery",
+      threadId: t1,
+      build: Effect.fn("limitRecovery")(function* (ctx, threadId) {
+        const shell = threadShellFromProjection(yield* projectionOf(ctx.orchestrator, threadId));
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        return limitRecoveryCommand(shell, true, now)!;
+      }),
+    });
+    return story(
+      Story.runningTurn(t1, "first question"),
+      Story.emit(
+        Provider.turnFailed(t1, {
+          message: "Plan limit reached.",
+          class: "usage_limit",
+          resetInMs: 60_000,
+        }),
+      ),
+      limitRecovery,
+      minute,
+      limitRecovery,
+      Story.turnStarts(t1, "Continue where you left off."),
+      answeredAt(t1, null),
+      agents(t1, "a"),
+      minute,
+      done(t1),
+      answeredAt(t1, 2),
     );
   });
 

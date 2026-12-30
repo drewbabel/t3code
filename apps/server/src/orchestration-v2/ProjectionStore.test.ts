@@ -28,6 +28,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadShellSnapshot,
@@ -3103,6 +3104,37 @@ it.effect("lists as idle only the delegated children Stop has nothing to do for"
       [...(yield* store.listIdleAppOwnedChildThreadIds(parentId))],
       [childId("finished")],
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lists every thread when a run after a failed reply is unreadable", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:unreadable-run");
+    const run = (id: string, fields: Partial<OrchestrationV2Run>) =>
+      runEvent(id, "run.created", makeRun(threadId, RunId.make(id), now, fields));
+    for (const event of [
+      threadCreatedEvent("thread", makeThread(threadId, now)),
+      threadCreatedEvent("other", makeThread(ThreadId.make("thread:other"), now)),
+      messageUpdatedEvent(
+        "message",
+        makeMessage(threadId, MessageId.make("message"), now, {
+          role: "user",
+          runId: RunId.make("failed"),
+        }),
+      ),
+      run("failed", { status: "failed", completedAt: now }),
+      run("unreadable", { ordinal: 2, completedAt: now }),
+      run("report", { ordinal: 3, status: "running" }),
+    ]) {
+      yield* store.apply(event);
+    }
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{'
+      WHERE run_id = 'unreadable'`;
+
+    assert.lengthOf((yield* store.getShellSnapshot()).threads, 2);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -9413,6 +9445,98 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           DateTime.toEpochMillis(now),
         );
       }
+    }),
+  );
+
+  it.effect.each<{
+    readonly name: string;
+    readonly answers: boolean;
+    readonly cut: OrchestrationV2Run["status"];
+    readonly between?: { status: OrchestrationV2Run["status"]; restarts?: "cut"; limits?: "cut" };
+    readonly resumed: { ordinal: number; restarts?: "between"; limits?: "cut" };
+  }>([
+    {
+      name: "a limited reply resumed 32 runs later",
+      answers: true,
+      cut: "failed",
+      resumed: { ordinal: 33, limits: "cut" },
+    },
+    {
+      name: "a limited reply resumed 33 runs later",
+      answers: false,
+      cut: "failed",
+      resumed: { ordinal: 34, limits: "cut" },
+    },
+    {
+      name: "a restarted reply whose first resume failed to start",
+      answers: true,
+      cut: "cancelled",
+      between: { status: "failed", restarts: "cut" },
+      resumed: { ordinal: 3, restarts: "between" },
+    },
+    {
+      name: "a limited reply whose resume a restart cut",
+      answers: true,
+      cut: "failed",
+      between: { status: "cancelled", limits: "cut" },
+      resumed: { ordinal: 3, restarts: "between" },
+    },
+    {
+      name: "a run that a restart resumed for something else",
+      answers: false,
+      cut: "failed",
+      between: { status: "cancelled" },
+      resumed: { ordinal: 3, restarts: "between", limits: "cut" },
+    },
+  ])("finds the answer of $name", ({ name, answers, cut, between, resumed }) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const later = DateTime.add(now, { minutes: 1 });
+      const threadId = ThreadId.make(`thread:${name}`);
+      const id = (run: string) => RunId.make(`run:${name}:${run}`);
+      const run = (
+        key: string,
+        {
+          restarts,
+          limits,
+          ...fields
+        }: Partial<OrchestrationV2Run> & {
+          restarts?: string;
+          limits?: string;
+        },
+      ) =>
+        makeRun(threadId, id(key), now, {
+          completedAt: now,
+          ...fields,
+          ...(restarts === undefined ? {} : { restartContinuationOfRunId: id(restarts) }),
+          ...(limits === undefined ? {} : { usageLimitContinuationOfRunId: id(limits) }),
+        });
+      yield* store.apply(threadCreatedEvent(`event:${threadId}`, makeThread(threadId, now)));
+      yield* store.apply(
+        messageUpdatedEvent(
+          `event:message:${name}`,
+          makeMessage(threadId, MessageId.make(`message:${name}`), now, {
+            role: "user",
+            runId: id("cut"),
+          }),
+        ),
+      );
+      for (const next of [
+        run("cut", { status: cut }),
+        ...(between === undefined ? [] : [run("between", { ordinal: 2, ...between })]),
+        run("resumed", { completedAt: later, ...resumed }),
+        run("report", { ordinal: 40, status: "running", completedAt: null }),
+      ]) {
+        yield* store.apply(runEvent(`event:${next.id}`, "run.created", next));
+      }
+      const memoryShell = ProjectionStore.threadShellFromProjection(
+        yield* store.getThreadProjection(threadId),
+      );
+      const sqlShell = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId);
+      const expected = answers ? later : null;
+      assert.deepEqual(memoryShell.answeredAt, expected);
+      assert.deepEqual(sqlShell?.answeredAt, expected);
     }),
   );
 
