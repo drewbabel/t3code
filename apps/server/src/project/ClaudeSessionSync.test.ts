@@ -1739,7 +1739,7 @@ const heldSend = Effect.gen(function* () {
   yield* write(line("u2", "user", "Typed in the terminal"));
   const held = yield* holdReads(beforeOpen, Effect.forkChild(threads.dispatch(sendFromT3)));
   expect(yield* threadTexts).toEqual(["Fix it"]);
-  return { release: held.release, sending: held.result, sync };
+  return { release: held.release, sending: held.result, sync, threads };
 });
 
 it.effect("stores what the terminal added before a message sent from T3", () =>
@@ -1748,6 +1748,21 @@ it.effect("stores what the terminal added before a message sent from T3", () =>
     yield* release;
     yield* Fiber.join(sending);
     expect(yield* threadTexts).toEqual(["Fix it", "Typed in the terminal", "Sent from T3"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("stops a message whose send still waits for the terminal's messages", () =>
+  Effect.gen(function* () {
+    const { release, sending, threads } = yield* heldSend;
+    const stopping = yield* Effect.forkChild(
+      threads.dispatch({ type: "thread.stop", commandId: CommandId.make("stop"), threadId }),
+      { startImmediately: true },
+    );
+    yield* release;
+    yield* Fiber.join(sending);
+    yield* Fiber.join(stopping);
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+    expect(runs.map(({ status }) => status)).toEqual(["interrupted"]);
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );
 
