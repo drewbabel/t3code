@@ -83,6 +83,8 @@ vi.mock(import("../state/server"), async (original) => {
     { key: "mod+1", command: "thread.jump.1" },
     { key: "mod+2", command: "thread.jump.2" },
     { key: "mod+shift+[", command: "thread.previous" },
+    { key: "mod+shift+s", command: "thread.settle" },
+    { key: "mod+shift+p", command: "thread.pin" },
   ]);
   return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
@@ -1805,6 +1807,69 @@ describe("sidebar thread group rows", () => {
     await expect.poll(groupedRow).not.toBeNull();
 
     expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
+  });
+});
+
+describe("sidebar row tooltips", () => {
+  it.each<{ row: string; button: string; fields: Partial<EnvironmentThreadShell> }>([
+    { row: "card", button: "Settle thread", fields: {} },
+    {
+      row: "grouped",
+      button: "Settle thread",
+      fields: { group: { id: "group", name: "Group" } },
+    },
+    {
+      row: "settled",
+      button: "Un-settle thread",
+      fields: { settledOverride: "settled", settledAt: "2026-01-01T00:00:00.000Z" },
+    },
+    {
+      row: "pinned",
+      button: "Unpin thread",
+      fields: { pinnedAt: "2026-01-01T00:00:00.000Z" },
+    },
+  ])("names the shortcut of $button on the open $row row only", async ({ button, fields }) => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = [0, 1].map((index) => ({ ...threadShell(activeProject.id, index), ...fields }));
+    const refs = threads.map((thread) => scopeThreadRef(thread.environmentId, thread.id));
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: refs[0]! });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => {
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
+      vi.mocked(useEnvironmentScope).mockRestore();
+    });
+    await using screen = await render(
+      <SharedTooltipProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </SharedTooltipProvider>,
+    );
+    const shelf = screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
+    if (shelf?.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const hover = async (index: number) => {
+      const row = () =>
+        screen.container.querySelector(`[data-sidebar-row="${scopedThreadKey(refs[index]!)}"]`);
+      await expect.poll(row).not.toBeNull();
+      await userEvent.hover(
+        page.elementLocator(row()!).getByRole("button", { name: button, exact: true }),
+      );
+    };
+    const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent;
+
+    await hover(0);
+    await expect.poll(tooltip).toMatch(new RegExp(`^${button} \\(.+\\)$`));
+    await hover(1);
+    await expect.poll(tooltip).toBe(button);
   });
 });
 
