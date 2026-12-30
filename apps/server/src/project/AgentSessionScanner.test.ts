@@ -1131,6 +1131,8 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
   describe("claudeHomes", () => {
     it.effect("shows a folder's chats if any account that uses it does", () =>
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const readFiles: Array<string> = [];
         const [ownHome, hiddenHome, sharedHome] = yield* Effect.all([
           makeTempDir("t3code-claude-own-"),
           makeTempDir("t3code-claude-hidden-"),
@@ -1162,9 +1164,21 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
                   config: { homePath: sharedHome },
                 },
               },
-            }),
+            }).pipe(
+              Layer.provide(
+                Layer.succeed(FileSystem.FileSystem, {
+                  ...fileSystem,
+                  readFileString: (file, encoding) => {
+                    readFiles.push(file);
+                    return fileSystem.readFileString(file, encoding);
+                  },
+                }),
+              ),
+            ),
           ),
         );
+        // Each send looks these folders up, so other agents' settings stay unread.
+        expect(readFiles.filter((file) => file.includes("pi-agent"))).toEqual([]);
         const account = (providerInstanceId: string, homePath: string, showChats: boolean) => ({
           providerInstanceId,
           showChats,
