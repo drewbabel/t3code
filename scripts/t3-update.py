@@ -42,6 +42,7 @@ BUILT_FROM = "built-from.json"
 OUTER_NAMES = ("CLAUDE", "MCP_", "T3CODE_", "ANTHROPIC_", "ELECTRON_")
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 RENAME_SWAP = 2
+KEPT = 2
 BUSY = """
 select thread.title, thread.thread_id from orchestration_v2_projection_threads as thread
 where thread.deleted_at is null and (
@@ -836,14 +837,28 @@ def put_in(staged, release):
     started = time.time()
     open_app()
     print(f"{release['tag']} is installed; the old app and data are in {place}")
-    report(started, "To go back, run this script with --undo")
+    if report(started, "To go back, run this script with --undo"):
+        prune()
 
 
 def report(started, advice):
-    if came_up(started):
+    answered = came_up(started)
+    if answered:
         print("T3 is open and its server answers")
     else:
         print(f"T3 has not answered for 5 minutes. {advice}")
+    return answered
+
+
+def prune():
+    saves = newest("saved", "saved.json")[:-KEPT] + newest("saved", "not-installed.json")[:-KEPT]
+    old = [place for place in saves if not glob.glob(f"{glob.escape(place)}/replaced-*")]
+    builds = newest("releases", "release.json")[-KEPT:]
+    old += [place for place in glob.glob(f"{BASE}/releases/*") if place not in builds]
+    for place in old:
+        shutil.rmtree(place, ignore_errors=True)
+    if old:
+        print(f"older saves and builds removed: {len(old)}; the newest {KEPT} of each stay in {BASE}")
 
 
 def several(count, thing):
