@@ -626,6 +626,44 @@ class Swapping(Case):
             with self.subTest(typed), mock.patch("builtins.input", side_effect=[typed]):
                 self.assertEqual(agreed("Go?"), wanted)
 
+    def add_build(self, name, built):
+        place = f"{self.root}/base/releases/{name}"
+        write(f"{place}/T3.dmg", name)
+        record = {"tag": name, "commit": "c" * 40, "built": built, "sha256": self.tool.file_hash(f"{place}/T3.dmg")}
+        self.tool.write_json(f"{place}/release.json", record)
+
+    def test_an_install_keeps_the_newest_two_saves_and_builds(self):
+        self.chats.close()
+        self.quiet(self.tool.install, False)
+        self.quiet(self.tool.undo, False)
+        undone = [f"{self.root}/base/saved/{name}" for name in os.listdir(f"{self.root}/base/saved")]
+        write(f"{self.root}/base/releases/failed/T3.dmg", "never checked")
+        for number in range(2, 5):
+            self.add_build(f"r{number}", number)
+            self.set(came_up=lambda since: number != 4)
+            self.quiet(self.tool.install, False)
+        first, *later = self.saved()
+        self.assertEqual((len(later), len(os.listdir(f"{self.root}/base/releases"))), (2, 3))
+        self.add_build("r5", 5)
+        self.set(came_up=lambda since: True)
+        said = self.quiet(self.tool.install, False)
+        self.assertIn("older saves and builds removed: 4; the newest 2 of each stay", said)
+        self.assertEqual((os.path.exists(first), len(self.saved()), self.saved()[0]), (False, 2, later[1]))
+        self.assertEqual(sorted(os.listdir(f"{self.root}/base/releases")), ["r4", "r5"])
+        self.assertEqual(len(self.replaced(undone[0])), 1)
+        for _ in range(2):
+            self.quiet(self.tool.undo, False)
+
+    def test_a_save_with_chats_put_aside_is_never_removed(self):
+        self.chats.close()
+        for number in range(2, 6):
+            self.add_build(f"r{number}", number)
+            self.quiet(self.tool.install, False)
+            if number == 2:
+                aside = self.saved()[0]
+                write(f"{aside}/replaced-x/userdata/statev2.sqlite", "chats")
+        self.assertEqual((len(self.saved()), self.saved()[0]), (3, aside))
+
     def test_refusals(self):
         self.set(app_processes=lambda: [1])
         for answer in (["a chat"], sqlite3.OperationalError("no such table")):
