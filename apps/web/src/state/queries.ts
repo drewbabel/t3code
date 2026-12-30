@@ -72,16 +72,11 @@ const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   rows: [],
 }).pipe(Atom.withLabel("web:thread-search:empty"));
 
-const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null).pipe(
-    Atom.withLabel(`web:older-settled-before:${environmentId}`),
-  ),
-);
 // Whether any of these environments leaves older settled threads out, so short queries matter.
 const anyOlderSettledAtom = Atom.family((environmentIdsKey: string) =>
   Atom.make((get) =>
     (JSON.parse(environmentIdsKey) as ReadonlyArray<EnvironmentId>).some(
-      (environmentId) => get(olderSettledBeforeAtom(environmentId)) !== null,
+      (environmentId) => get(olderSettledThreads.beforeAtom(environmentId)) !== null,
     ),
   ).pipe(Atom.withLabel(`web:any-older-settled:${environmentIdsKey}`)),
 );
@@ -90,7 +85,7 @@ const threadSearch = createThreadSearchResultsAtomFamily({
     input.olderSettledBefore === undefined
       ? orchestrationEnvironment.threadSearch({ environmentId, input })
       : olderSettledThreads.searchAtom(environmentId, input),
-  olderSettledBefore: olderSettledBeforeAtom,
+  olderSettledBefore: (environmentId) => olderSettledThreads.beforeAtom(environmentId),
   labelPrefix: "web:thread-search",
 });
 

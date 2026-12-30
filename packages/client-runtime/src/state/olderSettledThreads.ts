@@ -388,6 +388,14 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   const olderSettledAtom = (environmentId: EnvironmentId) =>
     countedAtom(JSON.stringify([environmentId, []]));
 
+  const beforeAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const state = shellStateValue(get(shellStateAtom(environmentId)));
+      const snapshot = state === null ? null : Option.getOrNull(state.snapshot);
+      return snapshot?.olderSettled?.before ?? null;
+    }).pipe(Atom.withLabel(`environment-older-settled-before:${environmentId}`)),
+  );
+
   const pagesKey = (scope: OlderSettledScope, pages: number) =>
     JSON.stringify([
       scope.environmentId,
@@ -535,6 +543,8 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   return {
     /** The environment's cut and current counts, or null when its shell keeps every settled thread. */
     olderSettledAtom,
+    /** The cut alone, for a reader that needs no counts and must not cause a count read. */
+    beforeAtom,
     /** Each scope's cut, counts and first `pages` pages. */
     shelfAtom: (
       scopes: ReadonlyArray<{ readonly scope: OlderSettledScope; readonly pages: number }>,
