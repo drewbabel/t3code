@@ -12,6 +12,7 @@ import * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({
+  shell: { openExternal: vi.fn() },
   webContents: { getAllWebContents: vi.fn(() => []), getFocusedWebContents: vi.fn() },
 }));
 
@@ -438,6 +439,40 @@ describe("DesktopApplicationMenu", () => {
       click();
       assert.equal((yield* Queue.take(shown)).title, "Update downloading");
       assert.equal(yield* Queue.size(shown), 0);
+    }),
+  );
+
+  it.effect("sends a local build to the release page instead of the installer", () =>
+    Effect.gen(function* () {
+      const shown = yield* Queue.unbounded<Electron.MessageBoxOptions>();
+      const opened = yield* Queue.unbounded<string>();
+      using _openExternal = vi
+        .spyOn(Electron.shell, "openExternal")
+        .mockImplementation(async (url) => {
+          Queue.offerUnsafe(opened, url);
+        });
+      const state = updateState({
+        enabled: false,
+        status: "manual",
+        availableVersion: "0.1.7",
+        localBuild: true,
+      });
+      const click = yield* checkForUpdatesMenuItem({
+        showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(0)),
+        updates: {
+          getState: Effect.succeed(state),
+          check: () => Effect.succeed({ checked: true, state }),
+        },
+      });
+
+      click();
+      const notice = yield* Queue.take(shown);
+      assert.equal(notice.message, "T3 Code 0.1.7 is available.");
+      assert.equal(notice.detail, "This build is updated with the update command.");
+      assert.equal(
+        yield* Queue.take(opened),
+        "https://github.com/pingdotgg/t3code/releases/tag/v0.1.7",
+      );
     }),
   );
 });

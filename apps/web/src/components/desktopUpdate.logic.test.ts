@@ -4,6 +4,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getManualUpdateGuidance,
+  getManualUpdateUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -89,6 +91,23 @@ describe("desktop update button state", () => {
     const result = await install;
     expect(getDesktopUpdateActionError(result)).toBe("OSStatus error -60006.");
     expect(listeners.size).toBe(0);
+  });
+
+  it("points a local build at the release and its update command, never at an installer", () => {
+    const manual: DesktopUpdateState = {
+      ...baseState,
+      enabled: false,
+      status: "manual",
+      availableVersion: "1.1.0",
+    };
+    const local: DesktopUpdateState = { ...manual, localBuild: true };
+    expect(resolveDesktopUpdateButtonAction(local)).toBe("none");
+    expect(getManualUpdateGuidance(local)).toBe("This build is updated with the update command.");
+    expect(getManualUpdateUrl(local)).toBe(
+      "https://github.com/pingdotgg/t3code/releases/tag/v1.1.0",
+    );
+    expect(getManualUpdateGuidance(manual)).toContain("AppImage");
+    expect(getManualUpdateUrl(manual)).toBe("https://t3.codes/download");
   });
 
   it("prefers a newly available release over a stale downloaded version", () => {
