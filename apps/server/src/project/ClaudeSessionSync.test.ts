@@ -632,57 +632,194 @@ it.effect("adds a record once when the transcript repeats it", () =>
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );
 
-it.effect("adds terminal messages once to a chat that was started in T3", () =>
-  Effect.gen(function* () {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const { append, line } = yield* makeSync();
-    yield* append(line("u0", "user", "Seed"));
-    const seed = yield* projections.getThread(threadId);
-    const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
-    const startedId = ThreadId.make("started-in-t3");
-    const session = "8a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-    const later = "2026-09-01T10:00:30.000Z";
-    const providerThread = {
-      ...providerThreads[0]!,
-      id: ProviderThreadId.make("started-provider-thread"),
-      appThreadId: startedId,
-      nativeThreadRef: { ...providerThreads[0]!.nativeThreadRef!, nativeId: session },
-    };
-    yield* sink.write({
+const startedId = ThreadId.make("started-in-t3");
+const startedSession = "8a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const later = "2026-09-01T10:00:30.000Z";
+const own = { entrypoint: "t3-code", promptSource: "sdk", turnOrigin: "sdk", timestamp: later };
+const answered = { entrypoint: "t3-code", timestamp: later };
+const typedFromT3 = {
+  ...answered,
+  promptSource: "typed",
+  origin: { kind: "human" },
+  turnOrigin: "human",
+};
+
+const startInT3 = Effect.gen(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const { append, line, ...rest } = yield* makeSync();
+  yield* append(line("u0", "user", "Seed"));
+  const seed = yield* projections.getThread(threadId);
+  const { providerThreads } = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+  const providerThread = {
+    ...providerThreads[0]!,
+    id: ProviderThreadId.make("started-provider-thread"),
+    appThreadId: startedId,
+    nativeThreadRef: { ...providerThreads[0]!.nativeThreadRef!, nativeId: startedSession },
+  };
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make("started"),
+        type: "thread.created",
+        threadId: startedId,
+        occurredAt: now,
+        payload: {
+          ...seed,
+          id: startedId,
+          title: "Started here",
+          historyOrigin: "native",
+          activeProviderThreadId: providerThread.id,
+          lineage: { ...seed.lineage, rootThreadId: startedId },
+        },
+      },
+      AgentSessionImporter.providerThreadEvent(startedId, providerThread),
+    ],
+  });
+  const store = (id: string, role: "user" | "assistant", text: string) =>
+    sink.write({
       events: [
         {
-          id: EventId.make("started"),
-          type: "thread.created",
+          id: EventId.make(`stored-${id}`),
+          type: "message.updated",
           threadId: startedId,
           occurredAt: now,
           payload: {
-            ...seed,
-            id: startedId,
-            title: "Started here",
-            historyOrigin: "native",
-            activeProviderThreadId: providerThread.id,
-            lineage: { ...seed.lineage, rootThreadId: startedId },
+            createdBy: role === "user" ? "user" : "agent",
+            creationSource: "server",
+            id: MessageId.make(`message:provider:claudeAgent:native-item:${id}%3Atext%3A0`),
+            threadId: startedId,
+            runId: null,
+            nodeId: null,
+            role,
+            text,
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
           },
         },
-        AgentSessionImporter.providerThreadEvent(startedId, providerThread),
       ],
     });
-    const from = { session };
-    const own = { entrypoint: "t3-code", promptSource: "sdk" };
+  const texts = projections
+    .getThreadRecords(startedId, ["messages"])
+    .pipe(Effect.map(({ messages }) => messages.map(({ text }) => text)));
+  const appendHere = (text: string) => append(text, undefined, startedSession);
+  return { ...rest, append: appendHere, line, store, texts };
+});
+
+it.effect("adds terminal messages once to a chat that was started in T3", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { append, line, texts } = yield* startInT3;
     const typed = { timestamp: later };
-    yield* append(line("s1", "user", "Asked in T3", own), undefined, from.session);
+    yield* append(line("s1", "user", "Asked in T3", own));
     yield* append(
       line("s2", "user", "Asked in the terminal", typed) +
         line("s3", "assistant", "Answered there", typed),
-      undefined,
-      from.session,
     );
-    yield* append(line("s4", "assistant", "Answered in T3", own), undefined, from.session);
-    const { messages } = yield* projections.getThreadRecords(startedId, ["messages"]);
-    expect(messages.map(({ text }) => text)).toEqual(["Asked in the terminal", "Answered there"]);
+    yield* append(line("s4", "assistant", "Answered in T3", answered));
+    yield* append("");
+    expect(yield* texts).toEqual(["Asked in the terminal", "Answered there"]);
     expect((yield* projections.getThread(startedId)).title).toBe("Started here");
-    const importedId = ThreadId.make(`import:claudeAgent:${session}`);
+    const importedId = ThreadId.make(`import:claudeAgent:${startedSession}`);
     expect(yield* Effect.option(projections.getThread(importedId))).toEqual(Option.none());
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("adds messages from a terminal that T3 opened, and none of T3's own", () =>
+  Effect.gen(function* () {
+    const { append, line, store, texts } = yield* startInT3;
+    yield* append(
+      line("s1", "user", "Asked in T3", own) + line("s2", "assistant", "Answered in T3", answered),
+    );
+    expect(yield* texts).toEqual([]);
+    yield* append(line("s3", "user", "Asked in the terminal", typedFromT3));
+    yield* append(line("s4", "assistant", "Answered there", answered));
+    yield* append("");
+    expect(yield* texts).toEqual(["Asked in the terminal", "Answered there"]);
+
+    yield* store("msg_5", "assistant", "Woken in T3");
+    yield* store("s6", "user", "/compact");
+    yield* append(
+      line("s5", "assistant", "Woken in T3", {
+        ...answered,
+        message: { id: "msg_5", role: "assistant", content: "Woken in T3" },
+      }) +
+        line("s6", "user", "<command-name>/compact</command-name>", {
+          ...answered,
+          promptSource: undefined,
+        }) +
+        line("s7", "user", "Asked in T3 again", own) +
+        line("s8", "assistant", "Answered in T3 again", answered),
+    );
+    yield* append("");
+    expect((yield* texts).toSorted()).toEqual([
+      "/compact",
+      "Answered there",
+      "Asked in the terminal",
+      "Woken in T3",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("follows a terminal turn while T3 writes to the same transcript", () =>
+  Effect.gen(function* () {
+    const { append, line, texts } = yield* startInT3;
+    const queued = (uuid: string, prompt: string, parentUuid: string, origin?: object) =>
+      `${JSON.stringify({
+        parentUuid,
+        type: "attachment",
+        uuid,
+        ...answered,
+        attachment: { type: "queued_command", commandMode: "prompt", prompt, origin },
+      })}\n`;
+    const longOutput = `${JSON.stringify({
+      parentUuid: "s2",
+      type: "user",
+      message: { role: "user", content: [{ type: "tool_result", content: "x".repeat(4096) }] },
+      uuid: "00000000-0000-4000-8000-000000000003",
+      ...answered,
+    })}\n`;
+    yield* append(line("s1", "user", "Asked in T3", own));
+    yield* append(line("s2", "user", "Asked in the terminal", typedFromT3) + longOutput);
+    yield* append(queued("s4", "Steered in T3", "s1"));
+    yield* append(
+      line("s5", "assistant", "Answered there", {
+        ...answered,
+        parentUuid: "00000000-0000-4000-8000-000000000003",
+      }) +
+        queued("s6", "Queued in the terminal", "s5", { kind: "human" }) +
+        line("s7", "assistant", "Answered in T3", { ...answered, parentUuid: "s4" }),
+    );
+    expect(yield* texts).toEqual([
+      "Asked in the terminal",
+      "Answered there",
+      "Queued in the terminal",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("fills in the terminal messages that an older sync left out", () =>
+  Effect.gen(function* () {
+    const { append, line, texts } = yield* startInT3;
+    const sql = yield* SqlClient.SqlClient;
+    yield* append(
+      line("s1", "user", "Asked in T3", own) +
+        line("s2", "user", "Asked in the terminal", typedFromT3) +
+        line("s3", "assistant", "Answered there", answered),
+    );
+    yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${startedId}`;
+    yield* sql`DELETE FROM orchestration_events WHERE event_id LIKE ${`%:${startedId}:s%`}`;
+    yield* append("");
+    expect(yield* texts).toEqual([]);
+    yield* sql`
+      UPDATE provider_session_runtime
+      SET runtime_payload_json = json_remove(runtime_payload_json, '$.importedTranscripts[0].inTerminal')
+      WHERE thread_id = ${startedId}
+    `;
+    yield* append("");
+    yield* append("");
+    expect(yield* texts).toEqual(["Asked in the terminal", "Answered there"]);
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );
