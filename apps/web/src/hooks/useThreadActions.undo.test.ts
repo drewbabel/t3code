@@ -261,6 +261,46 @@ describe("delete navigation", () => {
 });
 
 describe("settle and snooze Undo", () => {
+  it.each([
+    { name: "reopens a thread settled while open", open: true, leaves: false },
+    { name: "stays put when another thread was open", open: false, leaves: false },
+    { name: "stays put when the user moves on first", open: true, leaves: true },
+  ])("$name", async ({ open, leaves }) => {
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: open ? target.threadId : "other",
+    };
+    await useThreadActions().settleThread(target);
+    router.state.matches[0]!.params = {};
+    let finishUnsettle!: () => void;
+    commands.unsettle.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishUnsettle = () => resolve({ _tag: "Success", value: undefined });
+      }),
+    );
+    const undone = currentUndo()();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands.unsettle).toHaveBeenCalledOnce();
+    if (leaves) router.state.location.href = "/settings";
+    finishUnsettle();
+    await undone;
+    expect(router.navigate).toHaveBeenCalledTimes(open && !leaves ? 1 : 0);
+  });
+
+  it("reopens only the last thread of several settled while open", async () => {
+    const last = { ...target, threadId: ThreadId.make("last") };
+    const { settleThread } = useThreadActions();
+    for (const ref of [target, last]) {
+      router.state.matches[0]!.params = { ...ref };
+      await settleThread(ref);
+    }
+    await currentUndo()();
+    expect(commands.unsettle).toHaveBeenCalledTimes(2);
+    expect(router.navigate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ params: last }),
+    );
+  });
+
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {
     const snoozedUntil = "2030-01-01T09:00:00.000Z";
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
