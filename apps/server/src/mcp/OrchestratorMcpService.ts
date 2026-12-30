@@ -2373,7 +2373,7 @@ const make = Effect.gen(function* () {
           healthyCandidates.length === 0
             ? `No available V2 provider instance for driver ${requestedDriver}.`
             : orderedCandidates.length === 0
-              ? `Every instance of driver ${requestedDriver} has its chats hidden. Pass providerInstanceId to use one.`
+              ? `Every available instance of driver ${requestedDriver} is hidden from automatic use. To use one, the user must name its providerInstanceId.`
               : `No instance of driver ${requestedDriver} is enabled for this project.`,
         );
       }
