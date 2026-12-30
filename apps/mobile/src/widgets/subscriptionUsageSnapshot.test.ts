@@ -99,6 +99,23 @@ describe("subscription widget snapshots", () => {
       remaining: 60,
       accounts: [{ name: "Work", remaining: 60 }],
     });
+
+    const shownWhenHidden = (...hidden: ReadonlyArray<ServerProvider>) => {
+      const providerInstances = Object.fromEntries(
+        hidden.map(({ instanceId, driver }) => [instanceId, { driver, showChats: false }]),
+      );
+      const input = new Map(
+        [...presentations([work, me])].map(([id, { entry, serverConfig }]) => [
+          id,
+          { entry, serverConfig: { ...serverConfig, settings: { providerInstances } } },
+        ]),
+      );
+      const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+      return snapshot.providers[0]?.windows[0]?.accounts?.[0]?.name;
+    };
+    expect(shownWhenHidden(work)).toBe("Me");
+    expect(shownWhenHidden(me)).toBe("Work");
+    expect(shownWhenHidden(work, me)).toBe("Work");
   });
   it("extends widget expiry after unchanged polls via check-stamp deltas without resending catalogs", () => {
     const farReset = "2026-09-05T18:00:00.000Z";
