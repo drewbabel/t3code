@@ -187,7 +187,8 @@ def look(rebuild, against):
         added = int(git(REPO, "rev-list", "--count", f"{BRANCH}..{commit}").stdout)
         print(f"{title}{newest_one and newest_one + ','} adds {several(added, 'upstream commit')} to {BRANCH}")
         files = clashes(commit)
-        print(f"clashes in {several(len(files), 'file')}, each with the commits on {BRANCH} that touched it:" if files else "no clashes")
+        found = f"clashes in {several(len(files), 'file')}, each with the commits on {BRANCH} that touched it:"
+        print(found if files else "no clashes")
         together = {}
         for file in files:
             own = ["log", "--no-merges", "--format=    %h %s", BRANCH, "--not", commit, "--", f":(literal){file}"]
@@ -266,7 +267,8 @@ def must_fit(commit):
     if not on_branch():
         done = git(REPO, "fetch", "--dry-run", ".", f"{commit}:refs/heads/{BRANCH}", ok=False)
         if done.returncode:
-            raise Stop(f"{BRANCH} could not move to the merge; it and the installed app are unchanged: {done.stderr.strip()[-400:]}")
+            reason = done.stderr.strip()[-400:]
+            raise Stop(f"{BRANCH} could not move to the merge; it and the installed app are unchanged: {reason}")
         return
     changed = git(REPO, "diff", "--name-only", "--no-renames", "-z", BRANCH, commit).stdout.split("\0")
     listed = git(REPO, "status", "--porcelain", "--no-renames", "--untracked-files=all", "-z").stdout.split("\0")
@@ -873,7 +875,8 @@ def leaving(place):
         return f"the chats made since the install could not be counted ({problem}); all of them would leave T3"
     made = len(now.keys() - then.keys())
     changed = sum(now[chat] != then[chat] for chat in now.keys() & then.keys())
-    return f"{several(made, 'chat')} made since the install and what is new in {several(changed, 'older chat')} would leave T3"
+    newer = f"what is new in {several(changed, 'older chat')}"
+    return f"{several(made, 'chat')} made since the install and {newer} would leave T3"
 
 
 def agreed(question):
@@ -895,7 +898,8 @@ def undo(only_look):
     verify(f"{place}/old.app")
     if read_database(f"{place}/userdata/{DATABASE}", "pragma quick_check", unused=True)[0][0] != "ok":
         raise Stop(f"the saved chats in {place} are damaged, so nothing was changed")
-    print(f"{leaving(place)}. They are not deleted: the undo keeps them in {place}, in a folder named replaced- and the time")
+    print(f"{leaving(place)}.")
+    print(f"They are not deleted: the undo keeps them in {place}, in a folder named replaced- and the time")
     if only_look:
         print(f"{place} is whole and would come back; nothing was changed")
         return
