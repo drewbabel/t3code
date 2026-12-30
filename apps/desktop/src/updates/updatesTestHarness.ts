@@ -49,8 +49,8 @@ export interface UpdatesHarnessOptions {
   /** dpkg's file list for the t3code package. /opt links to /srv/opt, where the app runs. */
   readonly dpkgFileList?: string;
   readonly extractedAppImage?: boolean;
-  /** Marks the app as signed by scripts/sign-macos-local.ts. */
-  readonly localBuild?: boolean;
+  /** The app's package.json, or null when it cannot be read. */
+  readonly packageJson?: string | null;
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
@@ -280,7 +280,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const packageFiles: Record<string, string | undefined> = {
     "/missing/resources/package-type": options.packageType,
     "/var/lib/dpkg/info/t3code.list": options.dpkgFileList,
-    "/repo/package.json": options.localBuild ? '{"t3codeLocalBuild":true}' : undefined,
+    "/repo/package.json":
+      options.packageJson === undefined ? "{}" : (options.packageJson ?? undefined),
   };
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>

@@ -23,6 +23,7 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { flushCallbacks, makeHarness, type UpdatesHarnessOptions } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
+const LOCAL_BUILD_PACKAGE = '{"t3codeLocalBuild":true}';
 
 // Subscribes before emitting, so the state the emit publishes is the one awaited, not a scheduler yield.
 const nextPublishedState = (emit: () => void) =>
@@ -131,7 +132,7 @@ describe("DesktopUpdates", () => {
   ] as const)("reports a release from %s to a local build without installing it", ([, options]) => {
     const harness = makeHarness({
       ...options,
-      localBuild: true,
+      packageJson: LOCAL_BUILD_PACKAGE,
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
       downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
     });
@@ -163,7 +164,7 @@ describe("DesktopUpdates", () => {
 
   it.effect("clears a local build's notice once it runs the release", () => {
     const harness = makeHarness({
-      localBuild: true,
+      packageJson: LOCAL_BUILD_PACKAGE,
       appVersion: "1.2.4",
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
     });
