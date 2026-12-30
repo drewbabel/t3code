@@ -528,11 +528,11 @@ export const make = Effect.gen(function* () {
     for (const entry of added) {
       const createdMs = Date.parse(entry.message.createdAt);
       // Late finds keep order
-      const runOrdinal = entry.inherited
-        ? runs.findLast(
-            ({ startedAt }) => startedAt !== null && DateTime.toEpochMillis(startedAt) <= createdMs,
-          )?.ordinal
-        : undefined;
+      const run = runs.findLast(
+        ({ status, requestedAt, startedAt }) =>
+          (startedAt !== null || status !== "queued") &&
+          DateTime.toEpochMillis(startedAt ?? requestedAt) <= createdMs,
+      );
       const messageEvents = ImportedHistory.importedMessageEvents({
         prefix: AgentSessionImporter.IMPORT_EVENT_PREFIX,
         threadId,
@@ -547,9 +547,8 @@ export const make = Effect.gen(function* () {
             threadId,
             turnItemId: event.payload.id,
             runId: null,
-            ...(runOrdinal === undefined
-              ? { placement: "newest_run" as const }
-              : { runOrdinal, keepExisting: true }),
+            runOrdinal: run?.ordinal ?? 0,
+            keepExisting: true,
           });
         }
         events.push(
