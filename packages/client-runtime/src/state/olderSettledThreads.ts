@@ -365,6 +365,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
         snapshotKey = snapshot.snapshotSequence === cut.asOfSequence ? key : null;
         lastRead = null;
       }
+      if (key !== firstKey) firstKey = null;
       // Generation 0 is a cached shell: no reads until this session's first snapshot.
       if ((key === snapshotKey && excluded.length === 0) || state.generation === 0) {
         return fromSnapshot;
