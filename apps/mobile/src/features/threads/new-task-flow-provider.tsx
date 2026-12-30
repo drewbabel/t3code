@@ -1,6 +1,7 @@
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { picksAutomatically } from "@t3tools/client-runtime/state/hidden-chats";
 import { mSource, msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
@@ -34,7 +35,6 @@ import {
   groupByProvider,
   resolveDefaultableModelSelection,
   automaticModelOptions,
-  picksAutomatically,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
   serverConfigForCwd,
@@ -481,7 +481,7 @@ export function NewTaskFlowProvider(
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     storedStickyModelSelection &&
-      picksAutomatically(selectedEnvironmentServerConfig, storedStickyModelSelection)
+      picksAutomatically(selectedEnvironmentServerConfig?.settings, storedStickyModelSelection)
       ? storedStickyModelSelection
       : null,
     selectedProject?.id ?? null,

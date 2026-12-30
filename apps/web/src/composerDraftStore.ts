@@ -82,6 +82,7 @@ import {
   type AttachmentAddition,
   insertInAddedOrder,
 } from "@t3tools/client-runtime/state/attachments";
+import { isHiddenChat } from "@t3tools/client-runtime/state/hidden-chats";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { readThreadPreviewState } from "./previewStateStore";
@@ -5298,7 +5299,7 @@ export function automaticStickyInstance(
   hiddenInstanceIds: ReadonlyArray<ProviderInstanceId>,
 ): ProviderInstanceId | null {
   const sticky = state.stickyActiveProvider;
-  return sticky !== null && hiddenInstanceIds.includes(sticky) ? null : sticky;
+  return sticky !== null && isHiddenChat(hiddenInstanceIds, { instanceId: sticky }) ? null : sticky;
 }
 
 export function markPromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {

@@ -1,4 +1,5 @@
 import { resolveTextGenerationProvider } from "@t3tools/client-runtime/provider-instance-settings";
+import { picksAutomatically } from "@t3tools/client-runtime/state/hidden-chats";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
@@ -9,7 +10,6 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
-  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
@@ -441,7 +441,7 @@ export function resolveAppModelSelectionState(
     providers.filter(
       (candidate) =>
         (candidate.instanceId === selection.instanceId ||
-          providerInstanceShowsChats(settings.providerInstances[candidate.instanceId])) &&
+          picksAutomatically(settings, candidate)) &&
         (!scopedEntries ||
           scopedEntries.some(
             (scoped) => scoped.instanceId === candidate.instanceId && scoped.enabled,

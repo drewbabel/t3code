@@ -11,6 +11,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { isHiddenChat } from "@t3tools/client-runtime/state/hidden-chats";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
@@ -789,8 +790,7 @@ export function useThreadActions() {
     const fallbackThreadId = getFallbackThreadIdAfterDelete({
       threads: threads.filter(
         (entry) =>
-          entry.id === threadRef.threadId ||
-          !hiddenInstances.includes(entry.modelSelection.instanceId),
+          entry.id === threadRef.threadId || !isHiddenChat(hiddenInstances, entry.modelSelection),
       ),
       deletedThreadId: threadRef.threadId,
       deletedThreadIds,

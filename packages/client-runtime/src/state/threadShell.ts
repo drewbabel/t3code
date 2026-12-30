@@ -27,6 +27,7 @@ import {
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
+import { isHiddenChat } from "./hiddenChats.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
@@ -1312,7 +1313,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       }
       if (hidden.size === 0) return threads;
       return threads.filter(
-        (thread) => !hidden.get(thread.environmentId)?.includes(thread.modelSelection.instanceId),
+        (thread) => !isHiddenChat(hidden.get(thread.environmentId), thread.modelSelection),
       );
     }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>));
 
@@ -1336,8 +1337,9 @@ export function createEnvironmentThreadShellAtoms(input: {
         // Archived parents leave navigation.
         if (
           parentThread?.archivedAt === null &&
-          !get(input.hiddenChatInstancesAtom(parent.environmentId)).includes(
-            parentThread.modelSelection.instanceId,
+          !isHiddenChat(
+            get(input.hiddenChatInstancesAtom(parent.environmentId)),
+            parentThread.modelSelection,
           )
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));

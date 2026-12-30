@@ -1,4 +1,4 @@
-import { providerInstanceShowsChats } from "@t3tools/contracts/providerInstance";
+import { picksAutomatically } from "@t3tools/client-runtime/state/hidden-chats";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -389,9 +389,9 @@ export function defaultNewThreadModel(
     projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault
       : null;
-  const picksAutomatically = ({ instanceId }: ModelSelection) =>
-    providerInstanceShowsChats(config?.settings.providerInstances[instanceId]);
-  const automatic = options.filter((option) => picksAutomatically(option.selection));
+  const automatic = options.filter((option) =>
+    picksAutomatically(config?.settings, option.selection),
+  );
   const lastOption = findModelOption(config, automatic, lastUsed);
   const usableLast =
     lastUsed !== null &&

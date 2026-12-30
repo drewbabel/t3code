@@ -6,7 +6,6 @@ import {
   defaultInstanceIdForDriver,
   ProviderInstanceId,
   type ProviderDriverKind,
-  providerInstanceShowsChats,
 } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,
@@ -14,6 +13,7 @@ import type {
   ServerProviderState,
 } from "@t3tools/contracts/server";
 import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import { picksAutomatically } from "@t3tools/client-runtime/state/hidden-chats";
 import {
   isProviderSnapshotHealthy,
   isProviderSnapshotPickerReady,
@@ -44,7 +44,8 @@ export interface ProviderInstanceEntry {
   readonly status: ServerProviderState;
   readonly isDefault: boolean;
   readonly isAvailable: boolean;
-  readonly picksAutomatically: boolean;
+  /** Absent until settings are applied, which alone say whether the account is hidden. */
+  readonly picksAutomatically?: boolean;
   readonly snapshot: ServerProvider;
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
@@ -98,7 +99,6 @@ export function deriveProviderInstanceEntries(
       status: snapshot.status,
       isDefault,
       isAvailable: snapshot.availability !== "unavailable",
-      picksAutomatically: true,
       snapshot,
       models: snapshot.models,
     } satisfies ProviderInstanceEntry;
@@ -143,13 +143,11 @@ export function applyProviderInstanceSettings(
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
     const enabled = resolveReportedProviderEnabled(settings, projectId, entry.snapshot);
-    const picksAutomatically = providerInstanceShowsChats(
-      settings.providerInstances[entry.instanceId],
-    );
+    const automatic = picksAutomatically(settings, entry);
     return applyProviderInstanceBranding(
-      enabled === entry.enabled && picksAutomatically === entry.picksAutomatically
+      enabled === entry.enabled && automatic === entry.picksAutomatically
         ? entry
-        : { ...entry, enabled, picksAutomatically },
+        : { ...entry, enabled, picksAutomatically: automatic },
       settings,
     );
   });
@@ -251,7 +249,7 @@ export function resolveSelectableProviderInstanceEntry(
       return requested;
     }
   }
-  const automatic = entries.filter((entry) => entry.picksAutomatically);
+  const automatic = entries.filter((entry) => entry.picksAutomatically !== false);
   return (
     automatic.find(isProviderInstanceHealthy) ??
     automatic.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")

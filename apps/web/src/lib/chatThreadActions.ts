@@ -1,4 +1,5 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { isHiddenChat } from "@t3tools/client-runtime/state/hidden-chats";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -45,7 +46,7 @@ export function carriedModelSelection(
   selection: ModelSelection | null,
   hiddenInstanceIds: ReadonlyArray<ModelSelection["instanceId"]>,
 ): ModelSelection | null {
-  return selection && hiddenInstanceIds.includes(selection.instanceId) ? null : selection;
+  return selection && isHiddenChat(hiddenInstanceIds, selection) ? null : selection;
 }
 
 export function resolveNewThreadModelSelectionOverride(input: {
