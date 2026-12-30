@@ -5,7 +5,6 @@ import {
 } from "@t3tools/client-runtime/model-cycling";
 import { providerModelKey } from "@t3tools/client-runtime/model-ordering";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -19,7 +18,10 @@ import { type AppModelOption, resolveAppModelSelectionForInstance } from "../../
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 import { toastManager } from "../ui/toast";
 import type { ChatComposerProps } from "./ChatComposer";
-import { resolveModelPickerSelectedModel } from "./ModelPickerContent";
+import {
+  resolveModelPickerSelectedModel,
+  shouldIncludeModelPickerOption,
+} from "./ModelPickerContent";
 import { matchesLockedProvider } from "./ProviderModelPicker.logic";
 
 export function useComposerModelCycle(input: {
@@ -101,8 +103,13 @@ export function useComposerModelCycle(input: {
       })?.slug ?? currentModel;
     const { favorites } = readEnvironmentModelPreferences(input.environmentId);
     const next = nextFavoriteModel(
-      options.filter(
-        (option) => entry.driverKind !== "antigravity" || option.slug !== ANTIGRAVITY_DEFAULT_MODEL,
+      options.filter((option) =>
+        shouldIncludeModelPickerOption({
+          entry,
+          option,
+          activeInstanceId: currentInstanceId,
+          activeModel: shownModel,
+        }),
       ),
       new Set(favorites.map((favorite) => providerModelKey(favorite.provider, favorite.model))),
       currentInstanceId,
