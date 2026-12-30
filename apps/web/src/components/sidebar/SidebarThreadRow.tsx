@@ -1538,7 +1538,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         label={
           <>
             <T>Unpin thread</T>
-            <ShortcutHint command="thread.pin" />
+            {props.isRouteThread ? <ShortcutHint command="thread.pin" /> : null}
           </>
         }
       >
@@ -2132,7 +2132,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     label={
                       <>
                         <T>Un-settle thread</T>
-                        <ShortcutHint command="thread.settle" />
+                        {props.isRouteThread ? <ShortcutHint command="thread.settle" /> : null}
                       </>
                     }
                   >
@@ -2173,7 +2173,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         label={
                           <>
                             <T>Settle thread</T>
-                            <ShortcutHint command="thread.settle" />
+                            {props.isRouteThread ? <ShortcutHint command="thread.settle" /> : null}
                           </>
                         }
                       >
@@ -2347,7 +2347,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         label={
                           <>
                             <T>Settle thread</T>
-                            <ShortcutHint command="thread.settle" />
+                            {props.isRouteThread ? <ShortcutHint command="thread.settle" /> : null}
                           </>
                         }
                       >
