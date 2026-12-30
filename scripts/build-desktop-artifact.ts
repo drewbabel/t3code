@@ -3071,6 +3071,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const localSigningDirectory = yield* Config.String("T3CODE_MACOS_LOCAL_SIGNING_DIR").pipe(
       Config.option,
     );
+    const signedLocally = !signed && Option.isSome(localSigningDirectory);
+    // Read by apps/desktop/src/updates/DesktopUpdates.ts, which never replaces such a build.
+    if (signedLocally) buildConfig.extraMetadata = { t3codeLocalBuild: true };
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -3120,7 +3123,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ],
       ...(signed
         ? { sign: path.join(repoRoot, "scripts/sign-macos.ts") }
-        : Option.isSome(localSigningDirectory)
+        : signedLocally
           ? { identity: "-", sign: path.join(repoRoot, "scripts/sign-macos-local.ts") }
           : {}),
       ...(macPasskeySigning
