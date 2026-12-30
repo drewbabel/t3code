@@ -1,7 +1,7 @@
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  collectAccountLimitPools,
   collectLimitAccounts,
-  collectLimitPools,
   remainingPercent,
   type LimitAccount,
   type LimitPoolWindow,
@@ -218,10 +218,12 @@ function subscriptionUsageProps(
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
 ): SubscriptionUsageSnapshot {
-  const pools = collectLimitPools(accounts, now);
-  const checked = accounts
-    .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
-    .map((account) => Date.parse(account.limits.checkedAt));
+  // The native layouts tell entries apart by provider name, so a provider shows its first account.
+  const shown = (["codex", "claudeAgent"] as const).flatMap(
+    (driver) => accounts.find((account) => account.driver === driver) ?? [],
+  );
+  const pools = collectAccountLimitPools(shown, now);
+  const checked = shown.map((account) => Date.parse(account.limits.checkedAt));
   return {
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
     providers: (["codex", "claudeAgent"] as const)
