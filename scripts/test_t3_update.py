@@ -518,7 +518,8 @@ class Swapping(Case):
         with self.assertRaisesRegex(self.tool.Stop, "cut short"):
             self.tool.install(False)
         place = self.saved()[0]
-        self.quiet(self.tool.undo, False)
+        said = self.quiet(self.tool.undo, False)
+        self.assertIn("the last undo was cut short after it had put the newer chats aside; 0 chats made since then", said)
         self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
         self.assertEqual(read(f"{self.data}/secrets/key"), "secret")
         kept = [self.titles(f"{folder}/userdata/statev2.sqlite") for folder in self.replaced(place)]
