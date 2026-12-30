@@ -1856,7 +1856,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const newConversationSelection = activeUsageSelection ?? draftModelResolution?.selection;
   const newContextWindow =
-    activeThread && !threadDetailLoading && activeMessageCount <= 1
+    activeThread && !threadDetailLoading && activeMessageCount === 0 && !activeThread.forkedFrom
       ? newConversationContextWindow(
           activeProviderStatus?.models.find(({ slug }) => slug === newConversationSelection?.model),
           newConversationSelection?.options,
