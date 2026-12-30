@@ -817,6 +817,9 @@ def put_back(place):
 
 
 def main():
+    if sys.version_info < (3, 11):
+        found = ".".join(str(part) for part in sys.version_info[:3])
+        sys.exit(f"stop: this script needs Python 3.11 or newer and was started with {found}; nothing was changed")
     parser = argparse.ArgumentParser(
         description="Bring the newest T3 Code release into the drew branch, check it and build the app. "
         "Building never closes T3. Installing and undoing are separate steps, run from Terminal."
