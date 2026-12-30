@@ -561,6 +561,25 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(requests).toHaveLength(1);
       yield* TestClock.adjust("1 millis");
       expect(requests).toHaveLength(2);
+
+      // A row that keeps returning to its first state still waits.
+      for (let sequence = 5; sequence < 13; sequence += 2) {
+        setShell({
+          snapshot: Option.some({ ...snapshot, snapshotSequence: sequence }),
+          generation: 1,
+        });
+        yield* TestClock.adjust("50 millis");
+        setShell({
+          snapshot: Option.some({ ...next, snapshotSequence: sequence + 1 }),
+          generation: 1,
+        });
+        yield* TestClock.adjust("50 millis");
+      }
+      setShell({ snapshot: Option.some({ ...snapshot, snapshotSequence: 13 }), generation: 1 });
+      yield* TestClock.adjust("499 millis");
+      expect(requests).toHaveLength(2);
+      yield* TestClock.adjust("1 millis");
+      expect(requests).toHaveLength(3);
     }),
   );
 });
