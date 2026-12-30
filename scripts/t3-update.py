@@ -15,6 +15,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -365,12 +366,34 @@ def app_info(app):
         return plistlib.load(source)
 
 
+def marked_local(app):
+    unreadable = (OSError, struct.error, ValueError, KeyError, TypeError, AttributeError)
+    with contextlib.suppress(*unreadable), open(f"{app}/Contents/Resources/app.asar", "rb") as source:
+        size, length = struct.unpack("<4xI4xI", source.read(16))
+        entry = json.loads(source.read(length))["files"]["package.json"]
+        source.seek(8 + size + int(entry["offset"]))
+        return json.loads(source.read(entry["size"])).get("t3codeLocalBuild") is True
+    return False
+
+
+def must_only_notify(app):
+    lost = []
+    if not os.path.isfile(f"{app}/Contents/Resources/app-update.yml"):
+        lost.append("app-update.yml, so it would never tell about a new release")
+    if not marked_local(app):
+        lost.append("the t3codeLocalBuild mark, so it would install the stock T3 Code over itself")
+    if lost:
+        raise Stop(f"{app} is not used: it lacks " + ", and it lacks ".join(lost))
+
+
 def verify(app, signed_like=None):
     run("codesign", "--verify", "--deep", "--strict", app)
     if signed_like:
         run("codesign", "--verify", f"-R={requirement(signed_like)}", app)
     if app_info(app)["CFBundleIdentifier"] != APP_ID:
         raise Stop(f"{app} is not T3 Code")
+    if signed_like:
+        must_only_notify(app)
 
 
 def clone(source, target):
