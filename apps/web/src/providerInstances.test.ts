@@ -229,14 +229,21 @@ describe("an account with hidden chats", () => {
     provider({ provider: driver, instanceId: seat, models }),
     provider({ provider: driver, instanceId: own, models }),
   ];
+  const otherAgent = provider({
+    provider: ProviderDriverKind.make("codex"),
+    instanceId: "codex",
+    models,
+  });
 
-  it("is no new chat's default, even as the only account", () => {
+  it("is a new chat's default only when no shown account is usable", () => {
     const pick = (list: ServerProvider[], showChats?: boolean) =>
       resolveProjectDefaultProviderModelSelection(list, settings(showChats), null)?.instanceId;
     expect(pick(providers)).toBe(seat);
     expect(pick(providers, true)).toBe(seat);
     expect(pick(providers, false)).toBe(own);
-    expect(pick([providers[0]!], false)).toBeUndefined();
+    expect(pick([providers[0]!], false)).toBe(seat);
+    expect(pick([providers[0]!, { ...providers[1]!, status: "error" }], false)).toBe(seat);
+    expect(pick([providers[0]!, otherAgent], false)).toBe(otherAgent.instanceId);
   });
 
   it("stays usable when it is asked for", () => {
