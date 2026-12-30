@@ -158,6 +158,31 @@ it("sends an unseen answer without waiting for the throttle while a later run wo
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 
+it("throttles streaming after an answer's visit is sent, before its echo", () => {
+  using t = setup("thread-answer-echo", {
+    updatedAt: at(10),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  t.mount();
+  t.update({
+    updatedAt: at(20),
+    lastVisitedAt: at(10),
+    source: { answeredAt: DateTime.makeUnsafe(at(19)), latestRunCompletedAt: null },
+  });
+  expect(t.visits).toHaveLength(2);
+
+  t.update({ updatedAt: at(21) });
+  t.update({ updatedAt: at(22) });
+  expect(t.visits).toHaveLength(2);
+
+  t.update({
+    updatedAt: at(24),
+    source: { answeredAt: DateTime.makeUnsafe(at(23)), latestRunCompletedAt: null },
+  });
+  expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(24) }]);
+});
+
 it("keeps a mark-unread on the open thread until new activity lands", () => {
   using t = setup("thread-unread", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
   t.mount();
