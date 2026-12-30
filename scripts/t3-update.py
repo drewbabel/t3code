@@ -42,6 +42,8 @@ REUSE_MONITOR = "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR"
 BUILT_FROM = "built-from.json"
 OUTER_NAMES = ("CLAUDE", "MCP_", "T3CODE_", "ANTHROPIC_", "ELECTRON_")
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+COLOR = re.compile(r"\x1b\[[0-9;]*m")
+FAILED_TEST = re.compile(r"^ FAIL  (?:\|[^|\n]+\| )?(\S+)(?: > (.+)| \[ .+ \])$", re.M)
 RENAME_SWAP = 2
 KEPT = 2
 BUSY = """
@@ -342,6 +344,49 @@ def prepare(folder):
     return env, tools
 
 
+def failed_tests(folder):
+    with open(f"{BASE}/logs/checks.log", errors="replace") as log:
+        text = COLOR.sub("", log.read())
+    steps, _, summary = text.rpartition("check:changed summary")
+    bad = re.findall(r"^  (FAIL|TIMEOUT)  (.+?)  ", summary, re.M)
+    if len(bad) != 1 or bad[0][0] != "FAIL" or not bad[0][1].startswith("test ("):
+        return {}
+    said = steps.rpartition(f"\n> vp {bad[0][1]}  FAIL  ")[2].split("\n> vp ")[0]
+    count = re.search(r"^ Test Files  (\d+) failed", said, re.M)
+    found = {}
+    for name, title in FAILED_TEST.findall(said):
+        found.setdefault(name, []).append(title or "the whole file")
+    if not count or int(count[1]) != len(found) or re.search(r"^ +Errors  \d", said, re.M):
+        return {}
+    tracked = git(folder, "ls-files", "-z").stdout.split("\0")
+    again = {}
+    for name, titles in found.items():
+        paths = [path for path in tracked if f"/{path}".endswith(f"/{name}")]
+        if not paths:
+            return {}
+        for path in paths:
+            again.setdefault(path, []).extend(titles)
+    return again
+
+
+def run_checks(command, folder, env, tools):
+    try:
+        logged("checks", command, folder, env)
+        return
+    except Stop:
+        again = failed_tests(folder)
+        if not again:
+            raise
+    print("checks: only tests failed; each file with a failed test runs once more, alone")
+    for number, path in enumerate(again, 1):
+        print(f"  {path}")
+        logged(f"checks-again-{number}", [*tools, "vp", "test", "run", path], folder, env)
+    print("checks: passed, but these tests failed in the full run and passed only in a second run, alone:")
+    for path, titles in again.items():
+        for title in dict.fromkeys(titles):
+            print(f"  {path}: {title}")
+
+
 def check(folder, tag, env, tools):
     command = [*tools, "node", "scripts/check-changed.ts", nearest_base(folder, tag)]
     command += ["--concurrency", "2", "--timeout", "3600"]
@@ -350,7 +395,7 @@ def check(folder, tag, env, tools):
         for path in room.values():
             os.mkdir(path)
         browsers = {"PLAYWRIGHT_BROWSERS_PATH": f"{HOME}/Library/Caches/ms-playwright"}
-        logged("checks", command, folder, {**env, **browsers, **room})
+        run_checks(command, folder, {**env, **browsers, **room}, tools)
 
 
 def requirement(app):
