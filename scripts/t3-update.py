@@ -729,6 +729,11 @@ def settle_interrupted():
         os.rename(path, f"{os.path.dirname(path)}/{'saved' if done else 'not-installed'}.json")
 
 
+def drop_drafts():
+    for draft in glob.glob(f"{BASE}/unfinished/[0-9]*"):
+        shutil.rmtree(draft, ignore_errors=True)
+
+
 def settle_undo():
     finished = []
     for path in glob.glob(f"{BASE}/saved/*/undoing.json"):
@@ -782,6 +787,8 @@ def save_data(place):
 
 def install(only_look):
     settle_interrupted()
+    if not only_look:
+        drop_drafts()
     settle_undo()
     if glob.glob(f"{BASE}/saved/*/undoing.json"):
         raise Stop("the last undo was cut short; finish it with --undo first")
@@ -909,6 +916,8 @@ def agreed(question):
 
 def undo(only_look):
     settle_interrupted()
+    if not only_look:
+        drop_drafts()
     if finished := settle_undo():
         print(f"the last undo was complete already; what it replaced is in {finished[0]}")
         return
