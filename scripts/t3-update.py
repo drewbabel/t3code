@@ -185,7 +185,35 @@ def merge(tag):
     left = git(folder, "grep", "-lE", "^(<{7}|>{7}) ", "HEAD", "--", *ours(folder, tag), ok=False)
     if left.stdout.strip():
         raise Stop(f"conflict markers are still in:\n{left.stdout.strip()}")
+    must_fit(head(folder))
     return folder
+
+
+def head(folder):
+    return git(folder, "rev-parse", "HEAD").stdout.strip()
+
+
+def on_branch():
+    return git(REPO, "symbolic-ref", "--short", "HEAD", ok=False).stdout.strip() == BRANCH
+
+
+def must_fit(commit):
+    if is_ancestor(REPO, commit, BRANCH):
+        return
+    if not on_branch():
+        done = git(REPO, "fetch", "--dry-run", ".", f"{commit}:refs/heads/{BRANCH}", ok=False)
+        if done.returncode:
+            raise Stop(f"{BRANCH} could not move to the merge; it and the installed app are unchanged: {done.stderr.strip()[-400:]}")
+        return
+    changed = git(REPO, "diff", "--name-only", "--no-renames", "-z", BRANCH, commit).stdout.split("\0")
+    listed = git(REPO, "status", "--porcelain", "--no-renames", "--untracked-files=all", "-z").stdout.split("\0")
+    if names := sorted(set(changed) & {entry[3:] for entry in listed if entry}):
+        raise Stop(
+            f"the merge changes files that have uncommitted edits in {REPO}:\n"
+            + "\n".join(f"  {name}" for name in names)
+            + "\nCommit or set aside those edits, then run this script again. "
+            f"The branch {BRANCH} and the installed app are unchanged."
+        )
 
 
 def nearest_base(folder, tag):
@@ -436,7 +464,7 @@ def try_app(app):
 def build(folder, tag):
     env, tools = prepare(folder)
     check(folder, tag, env, tools)
-    commit = git(folder, "rev-parse", "HEAD").stdout.strip()
+    commit = head(folder)
     place = f"{BASE}/releases/{tag}-{commit[:10]}"
     shutil.rmtree(place, ignore_errors=True)
     os.makedirs(place)
@@ -456,17 +484,20 @@ def build(folder, tag):
         try_app(f"{place}/T3.app")
     finally:
         shutil.rmtree(f"{place}/T3.app", ignore_errors=True)
-    if git(folder, "status", "--porcelain").stdout.strip() or commit != git(folder, "rev-parse", "HEAD").stdout.strip():
-        raise Stop(f"{folder} changed during the build, so the build is not used")
+    must_be_unchanged(folder, commit)
     record = {"tag": tag, "commit": commit, "built": time.time(), "sha256": file_hash(f"{place}/T3.dmg")}
     return place, record
+
+
+def must_be_unchanged(folder, commit):
+    if git(folder, "status", "--porcelain").stdout.strip() or commit != head(folder):
+        raise Stop(f"{folder} changed during the build, so the build is not used")
 
 
 def take_into_branch(commit):
     if is_ancestor(REPO, commit, BRANCH):
         return
-    current = git(REPO, "symbolic-ref", "--short", "HEAD", ok=False).stdout.strip()
-    if current == BRANCH:
+    if on_branch():
         done = git(REPO, "merge", "--ff-only", commit, ok=False)
     else:
         done = git(REPO, "fetch", ".", f"{commit}:refs/heads/{BRANCH}", ok=False)
