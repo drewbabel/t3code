@@ -88,6 +88,7 @@ import {
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentNotRegisteredError, EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
@@ -231,7 +232,9 @@ export function createThreadEnvironmentAtoms<R, E>(
           label: sendNow.label,
           run: (registry, target) =>
             Effect.suspend(() => {
-              const thread = JSON.stringify([target.environmentId, target.input.threadId]);
+              const thread = scopedThreadKey(
+                scopeThreadRef(target.environmentId, target.input.threadId),
+              );
               const answered = Deferred.makeUnsafe<void>();
               const allowing = (allowSessionInUse: boolean) => ({
                 ...target,
