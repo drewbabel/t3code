@@ -31,7 +31,7 @@ import {
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
-import { readProjects, readThreadShell } from "../state/entities";
+import { readProjects, readThreadShell, readThreadWorking } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { readPagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
@@ -236,6 +236,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           ),
           previewOpen: readPreviewOpen(),
           draftThreadRoute: readRouteTarget()?.kind === "draft",
+          threadWorking: readThreadWorking(threadRef),
         };
       },
       onKeyDown: (event) => {

@@ -2,6 +2,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { msg } from "gt-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import type {
@@ -36,6 +37,7 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import * as Atom from "effect/reactivity/Atom";
+import { selectPromotingDraftThreadKeys, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { useEnvironmentQuery } from "./query";
@@ -52,6 +54,7 @@ import {
   hasAnyThreadSubagents,
   hasSettledDelegatedChild,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import { asLaunchingThread, isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { quietThreadShellList, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
@@ -549,6 +552,15 @@ export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
 
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+}
+
+export function readThreadWorking(ref: ScopedThreadRef | null): boolean {
+  const thread = ref && readThreadShell(ref);
+  if (ref === null || thread === null) return false;
+  const launching = selectPromotingDraftThreadKeys(useComposerDraftStore.getState());
+  return isThreadWorking(
+    launching.includes(scopedThreadKey(ref)) ? asLaunchingThread(thread) : thread,
+  );
 }
 
 export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {

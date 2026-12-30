@@ -372,6 +372,7 @@ import {
   useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
+  readThreadWorking,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -3386,6 +3387,7 @@ export default function ChatView(props: ChatViewProps) {
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running" || phase === "connecting",
+      threadWorking: readThreadWorking(activeThreadRef),
       composerEmpty: composerShortcutEmpty({
         editingQueuedMessage: queuedRunEdit.isEditing,
         pendingQuestion: pendingUserInputs.length > 0,

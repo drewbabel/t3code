@@ -5284,14 +5284,15 @@ export function useComposerDraftModelState(
 }
 
 /** Threads a sent draft is launching into: from their shell's arrival until the server owns the send. */
-export function usePromotingDraftThreadKeys(): ReadonlyArray<string> {
-  return useComposerDraftStore(
-    useShallow((state) =>
-      Object.values(state.draftThreadsByThreadKey).flatMap((draft) =>
-        draft.promotedTo ? [scopedThreadKey(draft.promotedTo)] : [],
-      ),
-    ),
+export const selectPromotingDraftThreadKeys = (
+  state: Pick<ComposerDraftStoreState, "draftThreadsByThreadKey">,
+): ReadonlyArray<string> =>
+  Object.values(state.draftThreadsByThreadKey).flatMap((draft) =>
+    draft.promotedTo ? [scopedThreadKey(draft.promotedTo)] : [],
   );
+
+export function usePromotingDraftThreadKeys(): ReadonlyArray<string> {
+  return useComposerDraftStore(useShallow(selectPromotingDraftThreadKeys));
 }
 
 export function automaticStickyInstance(

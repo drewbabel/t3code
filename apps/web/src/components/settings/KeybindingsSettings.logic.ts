@@ -80,6 +80,7 @@ const CORE_WHEN_VARIABLES = [
   "terminalOpen",
   "previewOpen",
   "composerEmpty",
+  "threadWorking",
   "isWeb",
   "isDesktop",
   "true",
