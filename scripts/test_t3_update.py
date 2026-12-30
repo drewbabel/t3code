@@ -3,6 +3,7 @@ import importlib.util
 import io
 import os
 import plistlib
+import pty
 import shutil
 import sqlite3
 import subprocess
@@ -76,6 +77,17 @@ def die_at(root, action, name, count):
 
     setattr(tool, name, last)
     getattr(tool, action)(False)
+
+
+def undo_asking(root):
+    tool = load(root)
+    ask = tool.agreed
+    make_harmless(tool, root)
+    tool.agreed = ask
+    try:
+        tool.undo(False)
+    except tool.Stop as reason:
+        sys.exit(f"stop: {reason}")
 
 
 class Case(unittest.TestCase):
@@ -622,9 +634,34 @@ class Swapping(Case):
 
     def test_only_a_typed_yes_agrees(self):
         agreed = load(self.root).agreed
+        self.enterContext(mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: True)))
         for typed, wanted in (("yes", True), (" Y ", True), ("", False), ("no", False), (EOFError(), False)):
             with self.subTest(typed), mock.patch("builtins.input", side_effect=[typed]):
                 self.assertEqual(agreed("Go?"), wanted)
+
+    def test_only_a_terminal_can_confirm_an_undo(self):
+        self.quiet(self.tool.install, False)
+        self.chats.close()
+        call = [sys.executable, os.path.abspath(__file__), "undo_asking", self.root]
+        silent, held = os.pipe()
+        full, filled = os.pipe()
+        os.write(filled, b"yes\nyes\n")
+        os.close(filled)
+        for name, command, source in (
+            ("a piped yes", call, full),
+            ("a silent pipe", call, silent),
+            ("no input", ["/bin/sh", "-c", 'exec "$@" <&-', "sh", *call], None),
+        ):
+            with self.subTest(name):
+                done = subprocess.run(command, stdin=source, capture_output=True, text=True, timeout=60)
+                self.assertEqual((done.returncode, self.which()), (1, "new"), done.stderr)
+                self.assertIn("stop: the undo was not confirmed", done.stderr)
+        terminal, typed = pty.openpty()
+        os.write(terminal, b"yes\n")
+        done = subprocess.run(call, stdin=typed, capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, self.which()), (0, "old"), done.stderr)
+        for end in (silent, held, full, terminal, typed):
+            os.close(end)
 
     def add_build(self, name, built):
         place = f"{self.root}/base/releases/{name}"
@@ -685,5 +722,7 @@ class Swapping(Case):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["die_at"]:
         die_at(*sys.argv[2:])
+    elif sys.argv[1:2] == ["undo_asking"]:
+        undo_asking(sys.argv[2])
     else:
         unittest.main()
