@@ -297,6 +297,12 @@ class Merging(Case):
         name, command, _ = self.build(self.tool.newest_release())[-1]
         self.assertEqual((name, command[command.index("--build-version") + 1]), ("build", "0.1.19"))
 
+    def test_a_build_is_told_where_new_releases_appear(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
+        name, _, env = self.build(self.tool.newest_release())[-1]
+        self.assertEqual((name, env["T3CODE_DESKTOP_UPDATE_REPOSITORY"]), ("build", "pingdotgg/t3code"))
+
     def test_a_build_that_would_not_only_notify_is_refused(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
