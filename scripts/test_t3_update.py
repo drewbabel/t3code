@@ -59,6 +59,7 @@ def make_harmless(tool, root):
         open_app=lambda: None,
         came_up=lambda since: True,
         room_for=lambda size: None,
+        agreed=lambda question: True,
     )
 
 
@@ -293,7 +294,10 @@ class Swapping(Case):
         write(f"{self.support}/Preferences", "old")
         self.chats = sqlite3.connect(f"{self.data}/statev2.sqlite")
         self.chats.execute("pragma journal_mode=wal")
-        self.chats.execute("create table orchestration_v2_projection_threads (title)")
+        self.chats.execute(
+            "create table orchestration_v2_projection_threads "
+            "(title, thread_id integer primary key, updated_at default 1, deleted_at, payload_json default '{}')"
+        )
         self.add_chat("before")
         write(f"{self.root}/base/releases/r/T3.dmg", "dmg")
         record = {"tag": "v0.1.19", "commit": "c" * 40, "built": 1, "sha256": self.tool.file_hash(f"{self.root}/base/releases/r/T3.dmg")}
@@ -312,7 +316,7 @@ class Swapping(Case):
         return subprocess.run([f"{self.app}/Contents/MacOS/T3"], capture_output=True, text=True).stdout.strip()
 
     def add_chat(self, title):
-        self.chats.execute("insert into orchestration_v2_projection_threads values (?)", (title,))
+        self.chats.execute("insert into orchestration_v2_projection_threads (title) values (?)", (title,))
         self.chats.commit()
 
     def titles(self, path=None):
@@ -478,7 +482,7 @@ class Swapping(Case):
             calls.append(first)
             if len(calls) == 3:
                 late = sqlite3.connect(f"{self.data}/statev2.sqlite")
-                late.execute("insert into orchestration_v2_projection_threads values ('late')")
+                late.execute("insert into orchestration_v2_projection_threads (title) values ('late')")
                 late.commit()
                 late.close()
                 self.set(app_processes=lambda: [1])
@@ -512,6 +516,46 @@ class Swapping(Case):
         shutil.rmtree(self.app)
         self.quiet(self.tool.undo, False)
         self.assertEqual(self.which(), "old")
+
+    def test_undo_counts_the_newer_chats_and_asks(self):
+        self.quiet(self.tool.install, False)
+        place, asked = self.saved()[0], []
+        self.add_chat("before too")
+        for title in ("after", "removed", "helper"):
+            self.add_chat(title)
+        change = "update orchestration_v2_projection_threads set"
+        self.chats.execute(f"{change} updated_at = 2 where title = 'before'")
+        self.chats.execute(f"{change} deleted_at = 2 where title = 'removed'")
+        helper = '{"lineage": {"relationshipToParent": "subagent"}}'
+        self.chats.execute(f"{change} payload_json = ? where title = 'helper'", (helper,))
+        self.chats.commit()
+        told = "2 chats made since the install and what is new in 1 older chat would leave T3"
+        kept = f"They are not deleted: the undo keeps them in {place}, in a folder named replaced-"
+        for only_look, stops in ((True, contextlib.nullcontext()), (False, self.assertRaisesRegex(self.tool.Stop, "not confirmed"))):
+            self.set(agreed=lambda question: asked.append(question))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), stops:
+                self.tool.undo(only_look)
+            self.assertIn(told, out.getvalue())
+            self.assertIn(kept, out.getvalue())
+        self.assertEqual((len(asked), self.which(), len(self.titles())), (1, "new", 5))
+        self.set(agreed=lambda question: True)
+        self.chats.close()
+        self.quiet(self.tool.undo, False)
+        self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
+
+    def test_undo_with_unreadable_chats_still_asks_and_works(self):
+        self.quiet(self.tool.install, False)
+        self.chats.close()
+        write(f"{self.data}/statev2.sqlite", "not a database")
+        self.assertIn("could not be counted", self.quiet(self.tool.undo, False))
+        self.assertEqual((self.which(), self.titles()), ("old", ["before"]))
+
+    def test_only_a_typed_yes_agrees(self):
+        agreed = load(self.root).agreed
+        for typed, wanted in (("yes", True), (" Y ", True), ("", False), ("no", False), (EOFError(), False)):
+            with self.subTest(typed), mock.patch("builtins.input", side_effect=[typed]):
+                self.assertEqual(agreed("Go?"), wanted)
 
     def test_refusals(self):
         self.set(app_processes=lambda: [1])
