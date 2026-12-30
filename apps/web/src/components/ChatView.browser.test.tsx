@@ -62,6 +62,7 @@ import { environmentThreadDetails } from "~/state/threads";
 import {
   composerFileNeedsReattach,
   DraftId,
+  markPromotedDraftThreadByRef,
   readComposerDraftPrompt,
   useComposerDraftStore,
 } from "~/composerDraftStore";
@@ -78,6 +79,7 @@ import {
 } from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
+import { useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   CLAUDE_PROVIDER,
@@ -1098,6 +1100,143 @@ it("the Back key on a draft goes back once, also from a focused terminal", async
     pressCtrlAlt("n");
   });
   expect(navigateHistory.mock.calls).toEqual([["back"]]);
+});
+
+const CLOSE_CHAIN = compileResolvedKeybindingsConfig(
+  (
+    [
+      ["thread.settle", "!terminalOpen && !rightPanelOpen && !draftThreadRoute && !threadWorking"],
+      ["chat.newLocal", "!terminalOpen && !rightPanelOpen && !draftThreadRoute && threadWorking"],
+      ["navigation.back", "!terminalOpen && !rightPanelOpen && draftThreadRoute"],
+      ["rightPanel.close", "!terminalOpen && rightPanelOpen"],
+      ["terminal.close", "terminalFocus || terminalOpen"],
+    ] as const
+  ).map(([command, when]) => ({ key: "ctrl+alt+w", command, when })),
+);
+
+const threadWithRunningAgent = (name: string) => ({
+  ...threadWithHistory(name, 1),
+  pendingBackgroundTasks: [{ kind: "subagent" as const, taskId: "agent-1" }],
+});
+
+const settledThreadIds = () =>
+  dispatchedCommands().flatMap((sent) => (sent.type === "thread.settle" ? [sent.threadId] : []));
+
+it("a close key bound by threadWorking settles a resting thread and leaves a working one", async () => {
+  navigateHistory.mockReset();
+  const working = threadWithRunningAgent("close-working");
+  const resting = threadWithHistory("close-resting", 1);
+  using _environment = installFakeEnvironment([working, resting], {
+    acceptCommands: true,
+    keybindings: CLOSE_CHAIN,
+  });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${working.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${working.id}.`)).toBeVisible();
+
+  await act(() => pressCtrlAlt("w"));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/draft\//));
+  await expect.element(page.getByText(`Answer 0 for ${working.id}.`)).not.toBeInTheDocument();
+  expect(navigateHistory).not.toHaveBeenCalled();
+  await act(() => pressCtrlAlt("w"));
+  expect(navigateHistory.mock.calls).toEqual([["back"]]);
+  expect(settledThreadIds()).toEqual([]);
+
+  await act(() => app.router.navigate({ to: `/${ENVIRONMENT_ID}/${resting.id}` }));
+  await expect.element(page.getByText(`Answer 0 for ${resting.id}.`)).toBeVisible();
+  await act(() => pressCtrlAlt("w"));
+  await vi.waitFor(() => expect(settledThreadIds()).toEqual([resting.id]));
+});
+
+it("a close key bound by threadWorking still closes a working thread's panel and terminal first", async () => {
+  const thread = threadWithRunningAgent("close-layers");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], { keybindings: CLOSE_CHAIN });
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await act(() => useRightPanelStore.getState().toggleVisibility(threadRef));
+  await act(() => pressCtrlAlt("w"));
+  expect(isRightPanelOpen(threadRef)).toBe(false);
+
+  await act(() => useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true));
+  await act(() => pressCtrlAlt("w"));
+  await expect.element(page.getByText(/^Close terminal/)).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${thread.id}`);
+
+  await act(() => useTerminalUiStateStore.getState().setTerminalOpen(threadRef, false));
+  await act(() => pressCtrlAlt("w"));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain("/draft/"));
+  expect(settledThreadIds()).toEqual([]);
+});
+
+it("a close key bound by threadWorking leaves a thread that is still setting up", async () => {
+  const thread = threadWithHistory("close-launching", 0);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    keybindings: CLOSE_CHAIN,
+  });
+  const draftId = DraftId.make("draft-close-launching");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: thread.id,
+    });
+  markPromotedDraftThreadByRef(threadRef);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("Setting up", { exact: true }).first()).toBeInTheDocument();
+
+  await act(() => pressCtrlAlt("w"));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain("/draft/"));
+  expect(app.router.state.location.pathname).not.toContain(draftId);
+  expect(settledThreadIds()).toEqual([]);
+});
+
+it("a close key bound by threadWorking closes a pop-out's panel before it opens a new thread", async () => {
+  const thread = threadWithRunningAgent("close-popout");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    keybindings: [
+      ...CLOSE_CHAIN,
+      ...compileResolvedKeybindingsConfig([
+        { key: "ctrl+alt+n", command: "chat.newLocal", when: "terminalOpen" },
+      ]),
+    ],
+  });
+  const threadPath = `/${ENVIRONMENT_ID}/${thread.id}`;
+  await using app = await openApp(threadPath);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(threadRef)!;
+  const popout = popoutWindow.document;
+  await vi.waitFor(() =>
+    expect(popout.querySelector('[data-testid="composer-editor"]')).not.toBeNull(),
+  );
+
+  await act(() => useRightPanelStore.getState().toggleVisibility(threadRef, true));
+  const popover = popout.body.appendChild(popout.createElement("div"));
+  popover.dataset.slot = "popover-popup";
+  popover.dataset.open = "";
+  await act(() => pressCtrlAlt("w", popoutWindow));
+  expect(isRightPanelOpen(threadRef)).toBe(true);
+  popover.remove();
+  await act(() => pressCtrlAlt("w", popoutWindow));
+  expect(isRightPanelOpen(threadRef)).toBe(false);
+  expect(app.router.state.location.pathname).toBe(threadPath);
+
+  // Other chat stays hidden
+  await act(() => useRightPanelStore.getState().openThread(threadRef, ThreadId.make("other-chat")));
+  expect(isRightPanelOpen(threadRef)).toBe(true);
+  await act(() => pressCtrlAlt("w", popoutWindow));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain("/draft/"));
+
+  await act(() => app.router.navigate({ to: threadPath }));
+  await act(() => useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true));
+  await act(() => pressCtrlAlt("n", popoutWindow));
+  await vi.waitFor(() => expect(app.router.state.location.pathname).toContain("/draft/"));
+  expect(settledThreadIds()).toEqual([]);
 });
 
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {

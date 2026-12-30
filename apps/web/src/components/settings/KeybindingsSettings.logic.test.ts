@@ -316,6 +316,7 @@ describe("KeybindingsSettings.logic", () => {
     for (const [expression, condition] of [
       ["previewOpen && !previewFocus", "previewOpen"],
       ["composerFocus && turnRunning && composerEmpty", "composerEmpty"],
+      ["!draftThreadRoute && threadWorking", "threadWorking"],
     ] as const) {
       const draft = parseWhenExpressionDraft(expression);
       assert(draft.ok);
