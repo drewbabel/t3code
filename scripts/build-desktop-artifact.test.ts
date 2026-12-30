@@ -389,6 +389,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const mac = config.mac as { readonly sign?: string; readonly identity?: string };
       assert.equal(mac.sign?.split("/").at(-1), script);
       assert.equal(mac.identity, script === "sign-macos-local.ts" ? "-" : undefined);
+      assert.deepStrictEqual(
+        config.extraMetadata,
+        script === "sign-macos-local.ts" ? { t3codeLocalBuild: true } : undefined,
+      );
     }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env })))),
   );
 
