@@ -3448,6 +3448,7 @@ export default function ChatView(props: ChatViewProps) {
         else toggleRightPanelStable();
       },
       "navigation.back": ({ event }) => {
+        if (poppedOut || event.defaultPrevented) return false;
         if (!event.repeat) navigateHistory("back");
       },
       "thread.copyReference": ({ event }) => {
