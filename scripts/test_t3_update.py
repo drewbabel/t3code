@@ -217,7 +217,7 @@ class Merging(Case):
         self.tool.merge(tag)
         self.assertEqual((read(f"{folder}/a.txt"), read(f"{folder}/c.txt")), ("both\n", "later\n"))
 
-    def build(self, tag, during=lambda name: None):
+    def build(self, tag, during=lambda name: None, trial=lambda *args: None):
         folder, calls = self.tool.merge(tag), []
         os.makedirs(self.tool.BASE, exist_ok=True)
 
@@ -228,7 +228,7 @@ class Merging(Case):
                 write(f"{args[args.index('--output-dir') + 1]}/T3.dmg", "dmg")
 
         self.set(logged=logged, copy_from_dmg=lambda dmg, target: os.mkdir(target))
-        self.set(verify=lambda *args: None, try_app=lambda *args: None)
+        self.set(verify=lambda *args: None, try_app=trial)
         self.quiet(self.tool.build, folder, tag)
         return calls
 
@@ -324,6 +324,23 @@ class Merging(Case):
             self.update(lambda: self.commit_ours("b.txt", "ours too\n"))
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s", "drew"), "more")
         self.assertEqual(self.tool.newest("releases", "release.json"), [])
+
+    def test_a_cut_short_trial_leaves_no_copy_of_the_chats(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
+        write(f"{self.tool.BASE}/check-killed/t3/userdata/statev2.sqlite", "left by a kill")
+        copies = []
+
+        def copy_database(source, target, **options):
+            write(target, "chats")
+            copies.append(target)
+            raise KeyboardInterrupt
+
+        self.set(copy_database=copy_database)
+        with self.assertRaises(KeyboardInterrupt):
+            self.build(self.tool.newest_release(), trial=self.tool.try_app)
+        self.assertEqual(len(copies), 1)
+        self.assertEqual([name for name in os.listdir(self.tool.BASE) if name.startswith("check-")], [])
 
     def test_failed_build_moves_nothing(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
