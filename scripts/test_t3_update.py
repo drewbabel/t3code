@@ -303,6 +303,14 @@ class Merging(Case):
         name, _, env = self.build(self.tool.newest_release())[-1]
         self.assertEqual((name, env["T3CODE_DESKTOP_UPDATE_REPOSITORY"]), ("build", "pingdotgg/t3code"))
 
+    def test_checks_run_where_no_folder_is_hidden_and_log_everything(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        self.set(BASE=f"{self.root}/.base", prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
+        name, command, env = self.build(self.tool.newest_release())[0]
+        self.assertEqual((name, "--compact" in command), ("checks", False))
+        for path in (env["HOME"], env["TMPDIR"]):
+            self.assertNotIn("/.", path)
+
     def test_a_build_that_would_not_only_notify_is_refused(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
