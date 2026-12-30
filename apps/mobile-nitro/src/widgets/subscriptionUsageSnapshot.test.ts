@@ -96,6 +96,22 @@ describe("subscriptionUsageSnapshot", () => {
       remaining: 60,
       accounts: [{ name: "Work", remaining: 60 }],
     });
+
+    const shownWhenHidden = (...hidden: ReadonlyArray<string>) => {
+      const input = new Map(
+        [account("Work", 40), account("Me", 90)].map((shown, index) => {
+          const showChats = !hidden.includes(shown.serverConfig.providers[0]!.displayName!);
+          const providerInstances = { "claudeAgent-1": { driver: "claudeAgent", showChats } };
+          const serverConfig = { ...shown.serverConfig, settings: { providerInstances } };
+          return [`env-${index + 1}`, { ...shown, serverConfig }];
+        }),
+      );
+      const { providers } = buildSubscriptionUsageSnapshot(input as never, "t3nitro://settings");
+      return providers[0]?.windows[0]?.accounts?.[0]?.name;
+    };
+    expect(shownWhenHidden("Work")).toBe("Me");
+    expect(shownWhenHidden("Me")).toBe("Work");
+    expect(shownWhenHidden("Work", "Me")).toBe("Work");
   });
 
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {
