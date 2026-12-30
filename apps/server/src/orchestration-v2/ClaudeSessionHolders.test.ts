@@ -123,7 +123,10 @@ it.live(
         Effect.provideService(AgentScope.AgentScope, {
           ...AgentScope.AgentScope.defaultValue(),
           processes: {
-            roots: new Map([[own, { agent: "claude", registeredAt: 0 }]]),
+            roots: new Map([
+              [own, { agent: "claude", registeredAt: 0 }],
+              [elsewhere, { agent: "codex", registeredAt: 0 }],
+            ]),
             register: () => () => {},
           },
         }),
