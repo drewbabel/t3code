@@ -4998,6 +4998,7 @@ it.effect(
         ),
       ),
     );
+    const stopRealTimeWarning = TestClock.adjust(0);
     return Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -5087,7 +5088,7 @@ it.effect(
       yield* quiescence.awaitIdle;
       assert.equal(markerReads, 2);
       assert.deepEqual(warnings, []);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layer), (test) => Effect.andThen(stopRealTimeWarning, test));
   },
 );
 
