@@ -81,7 +81,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { ClaudeSessionHolders, ThreadManagementSessionInUseError } from "./ClaudeSessionHolders.ts";
+import * as ClaudeSessionHolders from "./ClaudeSessionHolders.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { providerTurnCapabilities } from "./CommandPolicy.ts";
@@ -497,7 +497,7 @@ export const ThreadManagementError = Schema.Union([
   ThreadManagementProjectThreadsListError,
   ThreadManagementDurableRunProjectionError,
   ThreadManagementProviderInstanceDisabledError,
-  ThreadManagementSessionInUseError,
+  ClaudeSessionHolders.ThreadManagementSessionInUseError,
   ThreadManagementWorktreeRestoreError,
 ]);
 export type ThreadManagementError = typeof ThreadManagementError.Type;
@@ -636,7 +636,7 @@ export interface ThreadManagementServiceShape {
     readonly commandId: CommandId;
     readonly freshContext?: boolean | undefined;
     readonly allowSessionInUse?: boolean | undefined;
-  }) => Effect.Effect<void, ThreadManagementSessionInUseError>;
+  }) => Effect.Effect<void, ClaudeSessionHolders.ThreadManagementSessionInUseError>;
   readonly isProviderInstanceEnabledForProject: (input: {
     readonly projectId: ProjectId;
     readonly instanceId: ProviderInstanceId;
@@ -855,7 +855,7 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const findSessionHolder = yield* ClaudeSessionHolders;
+  const findSessionHolder = yield* ClaudeSessionHolders.ClaudeSessionHolders;
   const clearedHolders = new Map<ThreadId, string>();
   const assertSessionNotInUse: ThreadManagementServiceShape["assertSessionNotInUse"] = Effect.fn(
     "ThreadManagementService.assertSessionNotInUse",
@@ -876,7 +876,7 @@ const make = Effect.gen(function* () {
     if (yield* hasReceipt(input.commandId)) return;
     if (input.allowSessionInUse !== false) clearedHolders.set(threadId, holder.key);
     if (input.allowSessionInUse) return;
-    return yield* new ThreadManagementSessionInUseError({
+    return yield* new ClaudeSessionHolders.ThreadManagementSessionInUseError({
       threadId,
       openIn: holder.openIn,
       pid: holder.pid,
