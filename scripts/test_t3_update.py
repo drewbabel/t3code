@@ -132,6 +132,55 @@ class Merging(Case):
         self.assertIn("nothing newer", said)
         self.assertFalse(os.path.exists(f"{self.repo}-update"))
 
+    def look(self, *extra):
+        before = git(self.repo, "for-each-ref", "refs/heads", "refs/remotes") + git(self.repo, "status", "--porcelain")
+        with mock.patch.object(sys, "argv", ["t3-update.py", "--dry-run", *extra]):
+            said = self.quiet(self.tool.main)
+        after = git(self.repo, "for-each-ref", "refs/heads", "refs/remotes") + git(self.repo, "status", "--porcelain")
+        self.assertEqual((after, os.path.exists(f"{self.repo}-update")), (before, False))
+        return said.splitlines()
+
+    def test_a_dry_run_lists_clashes_with_our_commits(self):
+        odd = "docs/[id] \u00e9.txt"
+        self.commit_ours(odd, "ours\n")
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        day = git(self.up, "log", "-1", "--format=%cs")
+        last = "it would be merged into drew, checked and built; only the tag was fetched"
+        first = f"v0.1.19 ({day}), the newest T3 Code release, adds 1 upstream commit to drew"
+        self.assertEqual(self.look(), [first, "no clashes", last])
+        self.release({"a.txt": "theirs\n", odd: "theirs\n"}, "v0.1.20")
+        ours, more = git(self.repo, "log", "--format=%h %s", "-2", "drew").splitlines()[::-1]
+        listed = [
+            "clashes in 2 files, each with the commits on drew that touched it:",
+            *("  a.txt", f"    {ours}", f"  {odd}", f"    {more}"),
+        ]
+        first = f"v0.1.20 ({day}), the newest T3 Code release, adds 2 upstream commits to drew"
+        self.assertEqual(self.look(), [first, *listed, last])
+
+    def test_a_dry_run_compares_with_a_given_ref(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        self.release({"b.txt": "three\n"}, "v0.1.20-nightly.1")
+        self.release({"a.txt": "theirs\n"}, "later")
+        git(self.up, "tag", "-d", "later")
+        day, same = git(self.up, "log", "-1", "--format=%cs"), "no branch and no file was changed"
+        nightly = f"v0.1.20-nightly.1 ({day}) adds 2 upstream commits to drew"
+        self.assertEqual(self.look("--against", "v0.1.20-nightly.1"), [nightly, "no clashes", same])
+        said = self.look("--against", "upstream/main")
+        self.assertEqual(said[0], f"upstream/main ({day}) adds 3 upstream commits to drew")
+        self.assertEqual((said[2], said[-1]), ("  a.txt", same))
+        self.assertEqual(self.look("--against", "v0.1.18"), [f"nothing newer: drew already holds v0.1.18 ({day})", same])
+        for name in ("upstream/none", "none"):
+            with self.assertRaisesRegex(SystemExit, "stop: .* has (no|a) .*none"):
+                self.look("--against", name)
+
+    def test_against_is_only_for_looking(self):
+        for others in ((), ("--rebuild",), ("--dry-run", "--install"), ("--dry-run", "--undo")):
+            said = io.StringIO()
+            with mock.patch.object(sys, "argv", ["t3-update.py", "--against", "v0.1.18", *others]):
+                with self.subTest(others), contextlib.redirect_stderr(said), self.assertRaises(SystemExit):
+                    self.tool.main()
+            self.assertIn("--against only goes with --dry-run", said.getvalue())
+
     def test_versions_compare_as_numbers(self):
         self.release({"b.txt": "nine\n"}, "v0.1.9")
         self.assertEqual(self.tool.newest_release(), "v0.1.18")
