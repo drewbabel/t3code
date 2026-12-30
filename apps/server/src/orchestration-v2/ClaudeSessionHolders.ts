@@ -1,5 +1,6 @@
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2SessionPlace } from "@t3tools/contracts/orchestrationV2";
+import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -73,6 +74,7 @@ export const make = Effect.gen(function* () {
   const scanner = yield* AgentSessionScanner.AgentSessionScanner;
   const processRunner = yield* ProcessRunner.make();
   const platform = yield* HostProcess.Platform;
+  const ownAgents = (yield* AgentScope.AgentScope).processes?.roots;
 
   // `ps` prints the parent and the start time, which Claude Code records the same way on macOS.
   const isLiveElsewhere = Effect.fnUntraced(function* (pid: number, procStart: string) {
@@ -104,6 +106,7 @@ export const make = Effect.gen(function* () {
             .pipe(Effect.option, Effect.map(Option.flatMap(decodeSessionFile)));
           if (Option.isNone(file) || file.value.sessionId !== sessionId) continue;
           const { pid, procStart, entrypoint } = file.value;
+          if (ownAgents?.has(pid)) continue;
           if (yield* isLiveElsewhere(pid, procStart)) {
             return { key: `${pid}:${procStart}`, pid, openIn: placeOf(entrypoint) };
           }
