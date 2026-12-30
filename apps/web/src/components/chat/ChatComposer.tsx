@@ -324,6 +324,7 @@ import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
+import { useComposerModelCycle } from "./useComposerModelCycle";
 
 import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -477,6 +478,8 @@ export interface ChatComposerHandle {
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
+  cycleAccount: () => void;
+  cycleFavoriteModel: () => void;
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
@@ -669,7 +672,7 @@ export interface ChatComposerProps {
   onProviderModelSelect: (
     instanceId: ProviderInstanceId,
     model: string,
-    options?: { focusComposer?: boolean },
+    options?: { focusComposer?: boolean; modelOptions?: ModelSelection["options"] },
   ) => void;
   onOpenProviderSetup: (instanceId: ProviderInstanceId) => void;
   getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
@@ -4659,6 +4662,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen.setState(true);
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
+  const { cycleAccount, cycleFavoriteModel } = useComposerModelCycle({
+    disabled: noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage,
+    environmentId,
+    settings,
+    providerStatuses,
+    instanceEntries: providerInstanceEntries,
+    modelOptionsByInstance,
+    selection: createModelSelection(
+      selectedInstanceId,
+      selectedModelForPickerWithCustomFallback,
+      selectedModelOptionsForDispatch,
+    ),
+    reportedSelection: reportedModelSelection,
+    lockedProvider,
+    lockedContinuationGroupKey,
+    getModelDisabledReason,
+    onProviderModelSelect,
+    clearMultipleModels: () => handleMultipleModelSelectionsChangeStable(null),
+  });
 
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
@@ -4761,6 +4783,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return true;
       },
       openModelPicker: openModelPickerStable,
+      cycleAccount,
+      cycleFavoriteModel,
       stepReasoningEffort: (direction) => {
         if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
           return;
@@ -5011,6 +5035,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       modelPickerOpen,
       openModelPickerStable,
+      cycleAccount,
+      cycleFavoriteModel,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,

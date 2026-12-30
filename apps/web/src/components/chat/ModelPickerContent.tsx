@@ -47,6 +47,7 @@ import {
   ComboboxListVirtualized,
 } from "../ui/combobox";
 import { ModelEsque } from "./providerIconUtils";
+import { matchesLockedProvider } from "./ProviderModelPicker.logic";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
@@ -572,14 +573,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
 
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
+  const matchesLock = (entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">) =>
+    matchesLockedProvider(entry, lockedProvider, lockedContinuationGroupKey);
 
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
@@ -666,7 +661,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     };
     const tabsWithLegacyRow = new Set<ProviderInstanceId>();
     for (const model of flatModels) {
-      if (!matchesLockedProvider(model)) continue;
+      if (!matchesLock(model)) continue;
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
       const rowUnits = model.subProvider ? SUB_PROVIDER_ROW_UNITS : ROW_UNITS;
       if (isFavorite) addRow("favorites", rowUnits);
@@ -691,7 +686,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const disabled = new Set<ProviderInstanceId>();
     for (const entry of instanceEntries) {
-      if (!matchesLockedProvider(entry)) {
+      if (!matchesLock(entry)) {
         disabled.add(entry.instanceId);
       }
     }
@@ -705,7 +700,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     const available: ProviderInstanceEntry[] = [];
     const disabled: ProviderInstanceEntry[] = [];
     for (const entry of enabledEntries) {
-      if (matchesLockedProvider(entry)) {
+      if (matchesLock(entry)) {
         available.push(entry);
       } else {
         disabled.push(entry);
@@ -720,8 +715,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     let result = flatModels;
 
     if (searchQuery.trim()) {
-      const candidates =
-        lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
+      const candidates = lockedProvider !== null ? result.filter((m) => matchesLock(m)) : result;
       return rankModelPickerSearch(candidates, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
@@ -734,7 +728,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
 
     if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
+      result = result.filter((m) => matchesLock(m));
       if (selectedInstanceId === "favorites") {
         result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
       } else {
@@ -830,7 +824,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
           (entry) =>
-            matchesLockedProvider(entry) &&
+            matchesLock(entry) &&
             shouldOfferModelPickerSetup(
               entry,
               modelOptionsByInstance.get(entry.instanceId) ?? [],
@@ -842,9 +836,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : [];
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
-    const shown = isSearching
-      ? matchesLockedProvider(entry)
-      : entry.instanceId === selectedEntry?.instanceId;
+    const shown = isSearching ? matchesLock(entry) : entry.instanceId === selectedEntry?.instanceId;
     const notice = shown
       ? formatProviderUpdateRequiredNotice(entry.snapshot, searchQuery, messages, locale)
       : null;

@@ -548,6 +548,14 @@ export function useEnvironmentModelPreferences(environmentId: EnvironmentId | nu
   return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
 }
 
+export function readEnvironmentModelPreferences(environmentId: EnvironmentId) {
+  return resolveModelPreferences(
+    appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) ??
+      DEFAULT_SERVER_SETTINGS,
+    getClientSettings(),
+  );
+}
+
 export function readEnvironmentSettings(environmentId: EnvironmentId): UnifiedSettings {
   const serverSettings =
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) ??
