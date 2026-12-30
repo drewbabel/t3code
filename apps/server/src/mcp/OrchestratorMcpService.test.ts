@@ -3064,7 +3064,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             clientRequestId,
           });
         const refused = yield* Effect.flip(delegate({ driverKind: driver }, "delegate-hidden-1"));
-        assert.include(refused.message, "has its chats hidden");
+        assert.include(refused.message, "the user must name");
         assert.lengthOf(dispatched, 0);
         yield* delegate({ providerInstanceId: seat }, "delegate-hidden-2");
         assert.lengthOf(dispatched, 1);
