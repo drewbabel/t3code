@@ -309,6 +309,21 @@ class Merging(Case):
         self.assertEqual(read(f"{self.repo}/a.txt"), "an edit the merge leaves alone\n")
         self.assertEqual(read(f"{self.repo}/b.txt"), "two\n")
 
+    def test_an_unfinished_merge_stops_before_the_build(self):
+        git(self.repo, "switch", "-c", "side")
+        self.commit_ours("side.txt", "side\n")
+        git(self.repo, "switch", "drew")
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        tag = self.tool.newest_release()
+        for step in ("merge", "cherry-pick"):
+            git(self.repo, step, "--no-commit", *(["--no-ff"] if step == "merge" else []), "side")
+            if step == "cherry-pick":
+                git(self.repo, "update-ref", "CHERRY_PICK_HEAD", "side")
+            with self.subTest(step), self.assertRaisesRegex(self.tool.Stop, f"a {step} in .* is not finished"):
+                self.tool.merge(tag)
+            git(self.repo, "reset", "--merge")
+        self.tool.merge(tag)
+
     def test_a_branch_open_elsewhere_stops_before_the_build(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         git(self.repo, "switch", "--detach")
