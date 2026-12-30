@@ -558,6 +558,44 @@ class Merging(Case):
         self.assertEqual(git(self.repo, "rev-parse", "drew"), self.old)
 
 
+class Reading(Case):
+    def setUp(self):
+        super().setUp()
+        self.path = f"{self.root}/closed.sqlite"
+        with contextlib.closing(sqlite3.connect(self.path)) as made:
+            made.execute("pragma journal_mode=wal")
+            made.execute("create table orchestration_v2_projection_threads (title)")
+            made.execute("insert into orchestration_v2_projection_threads values ('before')")
+            made.commit()
+            made.execute("pragma wal_checkpoint(truncate)")
+        for end in ("-wal", "-shm"):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.path + end)
+
+    def test_a_cleanly_closed_database_is_read_and_copied(self):
+        wanted = "select title from orchestration_v2_projection_threads"
+        self.assertEqual(self.tool.read_database(self.path, wanted), [("before",)])
+        self.assertEqual(self.tool.copy_database(self.path, f"{self.root}/copy.sqlite"), 1)
+        self.assertEqual(self.tool.read_database(f"{self.root}/copy.sqlite", wanted), [("before",)])
+
+    def test_a_missing_database_is_not_made(self):
+        with self.assertRaises(sqlite3.OperationalError):
+            self.tool.read_database(f"{self.root}/missing.sqlite", "select 1 from sqlite_master")
+        self.assertFalse(os.path.exists(f"{self.root}/missing.sqlite"))
+
+    def test_changes_left_in_the_log_are_never_skipped(self):
+        real, opened = sqlite3.connect, []
+
+        def refuse(name, **options):
+            opened.append(name)
+            return real(f"file:{self.root}/missing?mode=ro", **options)
+
+        write(f"{self.path}-wal", "left")
+        with mock.patch.object(sqlite3, "connect", refuse), self.assertRaises(sqlite3.OperationalError):
+            self.tool.read_database(self.path, "select 1")
+        self.assertEqual(opened, [f"file:{self.path}?mode=ro"])
+
+
 class Swapping(Case):
     def setUp(self):
         super().setUp()

@@ -463,8 +463,24 @@ def copy_from_dmg(dmg, target):
             os.rmdir(spot)
 
 
+def open_unused(path):
+    return sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)
+
+
+def open_to_read(path, timeout):
+    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=timeout)
+    try:
+        connection.execute("pragma schema_version").fetchone()
+        return connection
+    except sqlite3.OperationalError as problem:
+        connection.close()
+        if problem.sqlite_errorcode != sqlite3.SQLITE_CANTOPEN or os.path.exists(f"{path}-wal"):
+            raise
+    return open_unused(path)
+
+
 def copy_database(source, target, source_grows=False):
-    old = sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=30)
+    old = open_to_read(source, 30)
     new = sqlite3.connect(target)
     try:
         old.backup(new)
@@ -484,8 +500,7 @@ def thread_count(connection):
 
 
 def read_database(path, statement, *values, unused=False):
-    kind = "mode=ro&immutable=1" if unused else "mode=ro"
-    connection = sqlite3.connect(f"file:{path}?{kind}", uri=True, timeout=5)
+    connection = open_unused(path) if unused else open_to_read(path, 5)
     try:
         return connection.execute(statement, values).fetchall()
     finally:
@@ -494,7 +509,7 @@ def read_database(path, statement, *values, unused=False):
 
 def holds_chats(path):
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as saved:
+        with contextlib.closing(open_unused(path)) as saved:
             return saved.execute("pragma quick_check").fetchone()[0] == "ok" and thread_count(saved) > 0
     except sqlite3.Error:
         return False
@@ -732,7 +747,7 @@ def refuse_if_busy():
 
 def database_users():
     paths = [f"{DATA}/{name}" for name in DATABASE_FILES if os.path.isfile(f"{DATA}/{name}")]
-    return run("lsof", "-t", "--", *paths, ok=False).stdout.split() if paths else []
+    return run("/usr/sbin/lsof", "-t", "--", *paths, ok=False).stdout.split() if paths else []
 
 
 def quit_app():
