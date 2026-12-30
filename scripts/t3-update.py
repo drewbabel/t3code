@@ -881,6 +881,8 @@ def leaving(place):
 
 
 def agreed(question):
+    if not sys.stdin or not sys.stdin.isatty():
+        return False
     try:
         return input(f"{question} Type yes to go on: ").strip().lower() in ("y", "yes")
     except EOFError:
@@ -907,7 +909,7 @@ def undo(only_look):
     if inside_app():
         raise Stop("run this in Terminal; inside T3 it would close itself halfway")
     if not agreed("Bring back the old app and its chats?"):
-        raise Stop("the undo was not confirmed, so nothing was changed")
+        raise Stop("the undo was not confirmed by a yes typed in Terminal, so nothing was changed")
     refuse_if_busy()
     room_for(database_size() + (4 << 30))
     with no_interruption():
