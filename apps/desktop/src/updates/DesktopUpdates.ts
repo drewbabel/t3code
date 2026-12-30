@@ -556,7 +556,8 @@ export const make = Effect.gen(function* () {
     ? yield* dpkgOwnsExecutable()
     : Option.isSome(config.appImagePath);
 
-  // A release would replace the changes in a build signed by scripts/sign-macos-local.ts.
+  // A release would replace the changes in a build signed by scripts/sign-macos-local.ts. An
+  // unreadable mark counts as one, because only a clean read can allow installs.
   const localBuild =
     environment.platform === "darwin" && environment.isPackaged
       ? yield* fileSystem
@@ -564,7 +565,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             Effect.flatMap(decodeLocalBuildMetadata),
             Effect.map((metadata) => metadata.t3codeLocalBuild === true),
-            Effect.orElseSucceed(() => false),
+            Effect.orElseSucceed(() => true),
           )
       : false;
 
