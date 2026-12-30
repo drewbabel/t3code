@@ -79,7 +79,7 @@ import {
 } from "~/components/chat/preparingComposerImages";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
-import { useTerminalUiStateStore } from "~/terminalUiStateStore";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   CLAUDE_PROVIDER,
@@ -1956,6 +1956,72 @@ it("the context meter drops Claude's limit when Codex is picked, before any mess
   await toggleDetails.click();
   await expect.element(page.getByText("Local checkout", { exact: true })).toBeVisible();
   await expect.element(claudeContext).not.toBeInTheDocument();
+});
+
+it("the context meter starts at zero of the chosen model's window before any message is sent", async () => {
+  const [opus] = CLAUDE_PROVIDER.models;
+  const claude = {
+    ...CLAUDE_PROVIDER,
+    models: [
+      { ...opus, contextWindowTokens: 1_000_000 },
+      { ...opus, slug: "claude-opus-4-5", name: "Claude Opus 4.5", contextWindowTokens: 200_000 },
+    ],
+  };
+  using _environment = installFakeEnvironment([], { acceptCommands: true, providers: [claude] });
+  const draftId = DraftId.make("draft-context-meter");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-context-meter-draft"),
+    });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/draft/${draftId}`, () =>
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+      threadDetailsItems: { context: true },
+    }),
+  );
+  const toggleDetails = page.getByRole("button", { name: "Toggle thread details panel" });
+  await toggleDetails.click();
+  await expect.element(page.getByText("0 / 1m", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Claude Opus 4.6", exact: true }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "Opus 4.5");
+  await page.getByRole("option", { name: "Claude Opus 4.5", exact: false }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(toggleDetails).toHaveAttribute("aria-pressed", "false");
+  await toggleDetails.click();
+  await expect.element(page.getByText("0 / 200k", { exact: true })).toBeVisible();
+});
+
+it("the terminal shortcut works while the thread details are open, but not under a menu", async () => {
+  const thread = threadWithHistory("thread-terminal-over-details", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "ctrl+alt+t", command: "terminal.toggle" },
+    ]),
+  });
+  await page.viewport(1400, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const isTerminalOpen = () =>
+    selectThreadTerminalUiState(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+      threadRef,
+    ).terminalOpen;
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByText("Local checkout", { exact: true })).toBeVisible();
+
+  const menu = document.body.appendChild(document.createElement("div"));
+  menu.dataset.slot = "menu-popup";
+  menu.dataset.open = "";
+  await act(() => pressCtrlAlt("t"));
+  expect(isTerminalOpen()).toBe(false);
+  menu.remove();
+  await act(() => pressCtrlAlt("t"));
+  expect(isTerminalOpen()).toBe(true);
 });
 
 async function openBootstrapThread(codex: Record<string, unknown>) {

@@ -1,5 +1,6 @@
 import { ProviderThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import {
@@ -9,7 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, newConversationContextWindow } from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -198,4 +199,28 @@ describe("compactBeforeSendTokens", () => {
       expected ? 293_611 : null,
     );
   });
+});
+
+it("starts a conversation at zero of the window its model or context option has", () => {
+  const model = {
+    capabilities: {
+      optionDescriptors: [
+        {
+          id: "contextWindow",
+          label: "Context Window",
+          type: "select" as const,
+          options: [
+            { id: "200k", label: "200k" },
+            { id: "1m", label: "1M", isDefault: true },
+          ],
+        },
+      ],
+    },
+    contextWindowTokens: { "200k": 200_000, "1m": 1_000_000 },
+  };
+  const maxTokens = (options?: ModelSelection["options"]) =>
+    newConversationContextWindow(model, options, returnedAt)?.maxTokens;
+  expect(maxTokens()).toBe(1_000_000);
+  expect(maxTokens([{ id: "contextWindow", value: "200k" }])).toBe(200_000);
+  expect(newConversationContextWindow({ capabilities: null }, undefined, returnedAt)).toBeNull();
 });

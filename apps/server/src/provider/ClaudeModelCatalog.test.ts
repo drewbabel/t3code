@@ -12,6 +12,7 @@ import {
   normalizeClaudeCatalogEffort,
   resolveClaudeCatalogApiModelId,
   resolveClaudeCatalogContextWindowTokens,
+  resolveClaudeCatalogModel,
   resolveClaudeCatalogEffort,
   resolveClaudeModelCatalog,
   resolveClaudeModelsForVersion,
@@ -122,6 +123,10 @@ describe("Claude model catalog", () => {
     assert.isUndefined(
       resolveClaudeCatalogContextWindowTokens(catalog, { ...selection, model: "custom" }),
     );
+    const sentToClients = (slug: string) =>
+      resolveClaudeCatalogModel(catalog, slug)?.model.contextWindowTokens;
+    assert.deepStrictEqual(sentToClients("synthetic"), { large: 1_000_000, small: 32_000 });
+    assert.equal(sentToClients("fixed"), 64_000);
   });
 
   it("filters models at runtime-version boundaries and derives the upgrade message", () => {
