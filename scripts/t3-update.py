@@ -47,25 +47,34 @@ FAILED_TEST = re.compile(r"^ FAIL  (?:\|[^|\n]+\| )?(\S+)(?: > (.+)| \[ .+ \])$"
 RENAME_SWAP = 2
 KEPT = 2
 BUSY = """
-select thread.title, thread.thread_id from orchestration_v2_projection_threads as thread
-where thread.deleted_at is null and (
-  exists (
-    select 1 from orchestration_v2_projection_runs as run
-    where run.thread_id = thread.thread_id
-      and run.status in ('queued', 'preparing', 'starting', 'running', 'waiting')
-      and not (run.status = 'queued' and json_extract(run.payload_json, '$.queueHeld') is 1)
-  )
-  or exists (
-    select 1 from orchestration_v2_projection_subagents as agent
-    where agent.thread_id = thread.thread_id
-      and agent.origin = 'provider_native' and agent.status = 'running'
-  )
-  or exists (
-    select 1 from orchestration_v2_projection_provider_threads as provider
-    where provider.thread_id = thread.thread_id
-      and json_array_length(provider.payload_json, '$.pendingBackgroundTasks') > 0
-  )
-)
+select thread.title, work.thread_id from (
+  select thread_id from orchestration_v2_projection_runs
+  where status in ('queued', 'preparing', 'starting', 'running', 'waiting')
+    and not (status = 'queued' and json_valid(payload_json)
+      and json_extract(payload_json, '$.queueHeld') is 1)
+  union
+  select coalesce(provider_thread.thread_id, provider_thread.provider_thread_id)
+  from orchestration_v2_projection_provider_threads as provider_thread
+  where not exists (
+      select 1 from orchestration_v2_projection_threads as owner
+      where owner.thread_id = provider_thread.thread_id and owner.deleted_at is not null
+    )
+    and exists (
+      select 1 from json_each(
+        case when json_valid(provider_thread.payload_json)
+        then provider_thread.payload_json else '{}' end,
+        '$.pendingBackgroundTasks'
+      ) as task
+      where json_extract(task.value, '$.awaited') = 1
+        or json_extract(task.value, '$.kind') in ('subagent', 'background_task')
+    )
+  union
+  select agent.thread_id from orchestration_v2_projection_subagents as agent
+  join orchestration_v2_projection_threads as owner on owner.thread_id = agent.thread_id
+  where agent.origin = 'provider_native' and agent.status = 'running'
+    and owner.deleted_at is null and owner.archived_at is null
+) as work
+left join orchestration_v2_projection_threads as thread on thread.thread_id = work.thread_id
 """
 CHATS = """
 select thread_id, updated_at from orchestration_v2_projection_threads
