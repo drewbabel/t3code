@@ -7,6 +7,7 @@ import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { ShortcutHint } from "../ShortcutHint";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
@@ -84,7 +85,10 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
             {runtimeModeOption.label}
           </span>
         </TooltipTrigger>
-        <TooltipPopup side="top">{permissionsTooltip}</TooltipPopup>
+        <TooltipPopup side="top">
+          {permissionsTooltip}
+          <ShortcutHint command="composer.mode" dot />
+        </TooltipPopup>
       </Tooltip>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         <ComposerPermissionsSection

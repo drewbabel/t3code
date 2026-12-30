@@ -52,6 +52,7 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ShortcutHint } from "../ShortcutHint";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -358,6 +359,7 @@ export const ChatHeader = memo(function ChatHeader({
                       <T>
                         New thread in <Var>{activeProjectName}</Var>
                       </T>
+                      <ShortcutHint command="chat.newLocal" />
                     </>
                   }
                 >

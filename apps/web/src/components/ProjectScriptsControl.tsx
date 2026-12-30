@@ -111,6 +111,9 @@ export default function ProjectScriptsControl({
   const primaryScript =
     (preferredScriptId ? scripts.find((script) => script.id === preferredScriptId) : undefined) ??
     primaryProjectScript(scripts);
+  const primaryScriptShortcutLabel =
+    primaryScript &&
+    shortcutLabelForCommand(keybindings, commandForProjectScript(primaryScript.id));
   const primaryScriptLabel = primaryScript && (
     <bdi dir={textDirection(primaryScript.name)}>{primaryScript.name}</bdi>
   );
@@ -294,9 +297,14 @@ export default function ProjectScriptsControl({
               />
             }
             label={
-              onRunScript
-                ? gt`Run ${{ name: primaryScript.name }}`
-                : gt`Pair this client again with permission to run terminal commands.`
+              onRunScript ? (
+                <>
+                  {gt`Run ${{ name: primaryScript.name }}`}
+                  {primaryScriptShortcutLabel ? ` (${primaryScriptShortcutLabel})` : null}
+                </>
+              ) : (
+                gt`Pair this client again with permission to run terminal commands.`
+              )
             }
           >
             <ScriptIcon

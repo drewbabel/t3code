@@ -237,6 +237,7 @@ import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
+import { navigateHistory } from "../navigationHistory";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -3441,8 +3442,13 @@ export default function ChatView(props: ChatViewProps) {
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
       "rightPanel.close": ({ event }) => {
-        if (!activeRightPanelSurface) return false;
-        if (!event.repeat) closeActiveRightPanelSurfaceStable();
+        if (!rightPanelOpen) return false;
+        if (event.repeat) return;
+        if (activeRightPanelSurface) closeActiveRightPanelSurfaceStable();
+        else toggleRightPanelStable();
+      },
+      "navigation.back": ({ event }) => {
+        if (!event.repeat) navigateHistory("back");
       },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();

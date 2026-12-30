@@ -36,6 +36,7 @@ import {
   ULTRATHINK_IN_BODY_NOTE,
   useTraitsSelection,
 } from "./TraitsPicker";
+import { ShortcutHint } from "../ShortcutHint";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
@@ -711,21 +712,31 @@ function PermissionsMenu(props: {
         if (open) focusCheckedPermission(triggerRef.current);
       }}
     >
-      <MenuTrigger
+      <SharedTooltipTrigger
         render={
-          <button
-            ref={triggerRef}
-            type="button"
-            data-composer-permissions-trigger
-            aria-label={gt`Permissions: ${{ mode: current.label }}`}
-            className="ms-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground"
+          <MenuTrigger
+            render={
+              <button
+                ref={triggerRef}
+                type="button"
+                data-composer-permissions-trigger
+                aria-label={gt`Permissions: ${{ mode: current.label }}`}
+                className="ms-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground text-xs outline-none hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-popup-open:bg-foreground/[0.09] data-popup-open:text-foreground"
+              />
+            }
           />
+        }
+        label={
+          <>
+            {gt`Permissions: ${{ mode: current.label }}`}
+            <ShortcutHint command="composer.mode" dot />
+          </>
         }
       >
         <CurrentIcon aria-hidden="true" className="size-3.5" />
         {current.label}
         <ChevronUpIcon aria-hidden="true" className="size-3" />
-      </MenuTrigger>
+      </SharedTooltipTrigger>
       <MenuPopup
         side="top"
         align="end"

@@ -21,6 +21,7 @@ import {
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
+import { ShortcutHint } from "../ShortcutHint";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
@@ -455,7 +456,10 @@ function TimelineMinimapNavigationButton({
           variant="ghost-muted"
         />
       </TooltipTrigger>
-      <TooltipPopup side={previous ? "top" : "bottom"}>{label}</TooltipPopup>
+      <TooltipPopup side={previous ? "top" : "bottom"}>
+        {label}
+        <ShortcutHint command={previous ? "thread.previousTurn" : "thread.nextTurn"} />
+      </TooltipPopup>
     </Tooltip>
   );
 }

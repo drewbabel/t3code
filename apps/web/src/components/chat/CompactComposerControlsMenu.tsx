@@ -2,6 +2,8 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { EllipsisIcon } from "lucide-react";
+import { ShortcutHint } from "../ShortcutHint";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
@@ -29,19 +31,29 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
       onOpenChange={setOpen}
       onOpenChangeComplete={(isOpen) => focusRequestedPermission(isOpen, triggerRef.current)}
     >
-      <MenuTrigger
+      <SharedTooltipTrigger
         render={
-          <ComposerControl
-            ref={triggerRef}
-            size={size}
-            className="shrink-0"
-            aria-label={gt`More composer controls`}
-            data-composer-shortcut={props.showPermissions ? "composer.mode" : undefined}
+          <MenuTrigger
+            render={
+              <ComposerControl
+                ref={triggerRef}
+                size={size}
+                className="shrink-0"
+                aria-label={gt`More composer controls`}
+                data-composer-shortcut={props.showPermissions ? "composer.mode" : undefined}
+              />
+            }
           />
+        }
+        label={
+          <>
+            {gt`More composer controls`}
+            {props.showPermissions ? <ShortcutHint command="composer.mode" dot /> : null}
+          </>
         }
       >
         <ComposerControlIcon icon={EllipsisIcon} size={size} />
-      </MenuTrigger>
+      </SharedTooltipTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         {props.showPermissions ? (
           <ComposerPermissionsSection

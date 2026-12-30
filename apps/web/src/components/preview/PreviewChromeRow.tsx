@@ -19,6 +19,7 @@ import { T, useGT } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Tooltip, TooltipTrigger } from "~/components/ui/tooltip";
+import { ShortcutHint } from "~/components/ShortcutHint";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
@@ -150,7 +151,16 @@ export function PreviewChromeRow({
                 type="button"
               />
             }
-            label={loading ? gt({ context: "stop loading the page" })`Stop` : gt`Refresh`}
+            label={
+              loading ? (
+                gt({ context: "stop loading the page" })`Stop`
+              ) : (
+                <>
+                  {gt`Refresh`}
+                  <ShortcutHint command="preview.refresh" context={{ previewFocus: true }} />
+                </>
+              )
+            }
           >
             <RefreshIcon refreshing={loading} />
           </SharedTooltipTrigger>

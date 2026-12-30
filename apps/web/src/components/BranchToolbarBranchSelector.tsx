@@ -49,6 +49,8 @@ import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment, useBranchPullRequestLinkedElsewhere } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
+import { ShortcutHint } from "./ShortcutHint";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { vcsEnvironment } from "../state/vcs";
 import { cn } from "../lib/utils";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
@@ -1016,18 +1018,28 @@ export function BranchToolbarBranchSelector({
           }}
           onContextMenu={(event) => handleBranchContextMenu(event, resolvedActiveBranch)}
         >
-          <ComboboxTrigger
+          <SharedTooltipTrigger
             render={
-              displayMode === "panel" ? (
-                <ThreadDetailsControl part="select" />
-              ) : (
-                <ComposerControl size="xs" />
-              )
+              <ComboboxTrigger
+                render={
+                  displayMode === "panel" ? (
+                    <ThreadDetailsControl part="select" />
+                  ) : (
+                    <ComposerControl size="xs" />
+                  )
+                }
+                className="min-w-0 max-w-full active:scale-100"
+                disabled={isInitialBranchesLoadPending || isBranchActionPending}
+                // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
+                aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
+              />
             }
-            className="min-w-0 max-w-full active:scale-100"
-            disabled={isInitialBranchesLoadPending || isBranchActionPending}
-            // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
-            aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
+            label={
+              <>
+                <bdi dir="ltr">{triggerLabel}</bdi>
+                <ShortcutHint command="composer.branch" dot />
+              </>
+            }
           >
             <GitBranchIcon
               className={cn(
@@ -1043,7 +1055,7 @@ export function BranchToolbarBranchSelector({
                 aria-hidden
               />
             </ComposerContextLabel>
-          </ComboboxTrigger>
+          </SharedTooltipTrigger>
         </span>
         {displayMode === "panel" ? (
           <ThreadDetailsThreadPrRows
