@@ -1,21 +1,26 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolverCore from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -49,6 +54,7 @@ import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -395,3 +401,86 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
     }),
   );
 });
+
+it.effect("the production server syncs terminal chats at start, on open and before a send", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-terminal-chats-" });
+    const sessionId = "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+    const folder = path.join(home, ".claude", "projects", "-gone");
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    const type = (text: string) =>
+      fileSystem.writeFileString(
+        path.join(folder, `${sessionId}.jsonl`),
+        `${JSON.stringify({
+          type: "user",
+          uuid: text,
+          timestamp: "2026-09-01T10:00:00.000Z",
+          sessionId,
+          cwd: "/gone",
+          entrypoint: "cli",
+          promptSource: "typed",
+          message: { role: "user", content: text },
+        })}\n`,
+        { flag: "a" },
+      );
+    const threadId = ThreadId.make(`import:claudeAgent:${sessionId}`);
+
+    yield* Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const projections = yield* ProjectionStoreV2.ProjectionStoreV2;
+      const textsOnce = (count: number) =>
+        projections.getThreadRecords(threadId, ["messages"]).pipe(
+          Effect.map(({ messages }) => messages.map(({ text }) => text)),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          (texts) => Effect.andThen(TestClock.withLive(Effect.sleep("10 millis")), texts),
+          Effect.repeat({ until: ({ length }) => length >= count, times: 1000 }),
+        );
+      yield* type("Before the start");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* textsOnce(1)).toEqual(["Before the start"]);
+
+      yield* type("Before the open");
+      yield* threads.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("open"),
+        threadId,
+        visitedAt: "2026-09-01T10:00:00.000Z",
+        opened: true,
+      });
+      expect(yield* textsOnce(2)).toEqual(["Before the start", "Before the open"]);
+
+      yield* type("Before the send");
+      yield* Effect.exit(
+        threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send"),
+          threadId,
+          messageId: MessageId.make("sent"),
+          text: "Sent",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      );
+      expect((yield* textsOnce(3)).slice(0, 3)).toEqual([
+        "Before the start",
+        "Before the open",
+        "Before the send",
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerRuntime.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostProcess.HomeDirectory, home),
+              Layer.succeed(HostProcess.Environment, {}),
+            ),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
