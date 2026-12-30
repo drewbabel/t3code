@@ -531,6 +531,7 @@ def build(folder, tag):
     place = f"{BASE}/releases/{tag}-{commit[:10]}"
     shutil.rmtree(place, ignore_errors=True)
     os.makedirs(place)
+    env["T3CODE_DESKTOP_UPDATE_REPOSITORY"] = "pingdotgg/t3code"
     command = [*tools, "node", "scripts/build-desktop-artifact.ts", "--platform", "mac", "--target", "dmg"]
     command += ["--arch", "arm64", "--build-version", tag.removeprefix("v"), "--output-dir", f"{place}/files"]
     logged("build", command, folder, {**env, "T3CODE_MACOS_LOCAL_SIGNING_DIR": SIGNING})
