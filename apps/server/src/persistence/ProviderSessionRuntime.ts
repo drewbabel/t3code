@@ -12,7 +12,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 
 import { AgentSessionImportSource } from "@t3tools/contracts/agentSessions";
 import { IsoDateTime, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import {
@@ -57,14 +57,6 @@ export class ProviderSessionRuntimeRepository extends Context.Service<
 
     readonly find: (
       threadId: ThreadId,
-    ) => Effect.Effect<
-      Option.Option<ProviderSessionRuntime>,
-      ProviderSessionRuntimeRepositoryError
-    >;
-
-    readonly findImported: (
-      driver: ProviderDriverKind,
-      providerSessionId: string,
     ) => Effect.Effect<
       Option.Option<ProviderSessionRuntime>,
       ProviderSessionRuntimeRepositoryError
@@ -203,28 +195,6 @@ export const make = Effect.gen(function* () {
       `,
   });
 
-  const findImportedRuntimeRow = SqlSchema.findOneOption({
-    Request: Schema.Struct({ driver: ProviderDriverKind, threadIdPattern: Schema.String }),
-    Result: ProviderSessionRuntimeDbRowSchema,
-    execute: ({ driver, threadIdPattern }) =>
-      sql`
-        SELECT
-          thread_id AS "threadId",
-          provider_name AS "providerName",
-          provider_instance_id AS "providerInstanceId",
-          adapter_key AS "adapterKey",
-          runtime_mode AS "runtimeMode",
-          status,
-          last_seen_at AS "lastSeenAt",
-          resume_cursor_json AS "resumeCursor",
-          runtime_payload_json AS "runtimePayload"
-        FROM provider_session_runtime
-        WHERE provider_name = ${driver} AND thread_id GLOB ${threadIdPattern}
-        ORDER BY rowid
-        LIMIT 1
-      `,
-  });
-
   const findRuntimeRow = SqlSchema.findOneOption({
     Request: Schema.Struct({ threadId: ThreadId }),
     Result: ProviderSessionRuntimeDbRowSchema,
@@ -288,21 +258,6 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-  const findImported: ProviderSessionRuntimeRepository["Service"]["findImported"] = (
-    driver,
-    providerSessionId,
-  ) =>
-    findImportedRuntimeRow({ driver, threadIdPattern: `import:*:${providerSessionId}` }).pipe(
-      NodeSqliteClient.readOnly,
-      Effect.mapError(
-        toPersistenceSqlOrDecodeError(
-          "ProviderSessionRuntimeRepository.findImported:query",
-          "ProviderSessionRuntimeRepository.findImported:decodeRow",
-          { sessionId: providerSessionId },
-        ),
-      ),
-    );
-
   const find: ProviderSessionRuntimeRepository["Service"]["find"] = (threadId) =>
     findRuntimeRow({ threadId }).pipe(
       NodeSqliteClient.readOnly,
@@ -352,7 +307,6 @@ export const make = Effect.gen(function* () {
     upsert,
     recordImportedTranscript,
     find,
-    findImported,
     list,
   } satisfies ProviderSessionRuntimeRepository["Service"];
 });
