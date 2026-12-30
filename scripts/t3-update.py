@@ -187,11 +187,13 @@ def look(rebuild, against):
         print(f"{title}{newest_one and newest_one + ','} adds {several(added, 'upstream commit')} to {BRANCH}")
         files = clashes(commit)
         print(f"clashes in {several(len(files), 'file')}, each with the commits on {BRANCH} that touched it:" if files else "no clashes")
+        together = {}
         for file in files:
-            print(f"  {file}")
-            own = ["log", "--no-merges", "--format=%h %s", BRANCH, "--not", commit, "--", f":(literal){file}"]
-            for line in git(REPO, *own).stdout.splitlines() or ["no commit; a merge changed it or upstream renamed it"]:
-                print(f"    {line}")
+            own = ["log", "--no-merges", "--format=    %h %s", BRANCH, "--not", commit, "--", f":(literal){file}"]
+            together.setdefault(git(REPO, *own).stdout.rstrip(), []).append(f"  {file}")
+        for commits, names in together.items():
+            print("\n".join(names))
+            print(commits or "    no commit; a merge changed it or upstream renamed it")
     else:
         print(f"nothing newer: {BRANCH} already holds {title}{newest_one}")
     if against:
