@@ -164,6 +164,27 @@ class Merging(Case):
         self.tool.merge(tag)
         self.assertEqual((read(f"{folder}/a.txt"), read(f"{folder}/c.txt")), ("both\n", "later\n"))
 
+    def build(self, tag, during=lambda name: None):
+        folder, calls = self.tool.merge(tag), []
+        os.makedirs(self.tool.BASE, exist_ok=True)
+
+        def logged(name, args, cwd, env):
+            calls.append((name, args, env))
+            during(name)
+            if name == "build":
+                write(f"{args[args.index('--output-dir') + 1]}/T3.dmg", "dmg")
+
+        self.set(logged=logged, copy_from_dmg=lambda dmg, target: os.mkdir(target))
+        self.set(verify=lambda *args: None, try_app=lambda *args: None)
+        self.quiet(self.tool.build, folder, tag)
+        return calls
+
+    def test_a_build_carries_the_version_of_the_release(self):
+        self.release({"b.txt": "two\n"}, "v0.1.19")
+        self.set(prepare=lambda folder: ({"T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR": "true"}, ["npx"]))
+        name, command, _ = self.build(self.tool.newest_release())[-1]
+        self.assertEqual((name, command[command.index("--build-version") + 1]), ("build", "0.1.19"))
+
     def test_failed_build_moves_nothing(self):
         self.release({"b.txt": "two\n"}, "v0.1.19")
         with mock.patch.object(self.tool, "build", side_effect=self.tool.Stop("no")), mock.patch("os.nice"):
