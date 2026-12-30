@@ -1056,6 +1056,9 @@ const make = Effect.gen(function* () {
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),
     );
+    if (command.type === "thread.delete" && !command.onlyIfUnused) {
+      return Effect.tap(result, () => Effect.sync(() => clearedHolders.delete(command.threadId)));
+    }
     if (!observe || command.type !== "thread.visit" || !command.opened) return result;
     return result.pipe(
       Effect.map((response) => {
