@@ -37,6 +37,8 @@ DATABASE = "statev2.sqlite"
 DATABASE_FILES = tuple(DATABASE + end for end in ("", "-wal", "-shm", "-journal"))
 NOT_SAVED = ("secrets", "logs")
 MONITOR = "native/resource-monitor"
+REUSE_MONITOR = "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR"
+BUILT_FROM = "built-from.json"
 OUTER_NAMES = ("CLAUDE", "MCP_", "T3CODE_", "ANTHROPIC_", "ELECTRON_")
 RELEASE_TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 RENAME_SWAP = 2
@@ -197,21 +199,45 @@ def ours(folder, tag):
     return [f":(literal){name}" for name in listed.split("\0") if name] or ["."]
 
 
+def monitor_source(folder, ref="HEAD"):
+    return git(folder, "rev-parse", f"{ref}:{MONITOR}").stdout.strip()
+
+
+def built_from(target):
+    with contextlib.suppress(OSError):
+        return read_json(f"{target}/{BUILT_FROM}")["source"]
+
+
+def reuse_monitor(folder):
+    wanted = monitor_source(folder)
+    kept, here = f"{REPO}/{MONITOR}/target", f"{folder}/{MONITOR}/target"
+    if os.path.isdir(kept) and not built_from(kept):
+        print(f"{kept} has no record of its source; it is taken as built from the present {BRANCH}")
+        write_json(f"{kept}/{BUILT_FROM}", {"source": monitor_source(REPO, BRANCH)})
+    if built_from(kept) == wanted:
+        shutil.rmtree(here, ignore_errors=True)
+        shutil.copytree(kept, here, symlinks=True)
+        return True
+    if built_from(here) == wanted:
+        return True
+    if not shutil.which("cargo"):
+        raise Stop(
+            f"no build of the present {MONITOR} is kept, and building it needs Rust, which is not installed. "
+            "Install it with rustup (https://rustup.rs), open a new Terminal window and run this script again"
+        )
+    shutil.rmtree(here, ignore_errors=True)
+    return False
+
+
 def prepare(folder):
     env = {name: value for name, value in os.environ.items() if not name.startswith(OUTER_NAMES)}
     env |= {"CI": "1", "PATH": f"{folder}/node_modules/.bin:{os.environ['PATH']}", "npm_config_cache": f"{HOME}/.npm"}
+    if reuse_monitor(folder):
+        env[REUSE_MONITOR] = "true"
     package = read_json(f"{folder}/package.json")
     manager = package["packageManager"].split("+")[0]
     tools = ["npx", "--yes", "-p", f"node@{package['engines']['node']}", "-p", manager, "--"]
     logged("install", [*tools, "pnpm", "install", "--frozen-lockfile"], folder, env)
-    same = git(folder, "diff", "--quiet", BRANCH, "HEAD", "--", MONITOR, ok=False).returncode == 0
-    built = f"{REPO}/{MONITOR}/target"
-    if same and os.path.isdir(built):
-        shutil.rmtree(f"{folder}/{MONITOR}/target", ignore_errors=True)
-        shutil.copytree(built, f"{folder}/{MONITOR}/target", symlinks=True)
-        env["T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR"] = "true"
-    elif not shutil.which("cargo"):
-        raise Stop(f"the release changes {MONITOR}, which needs Rust (cargo) to build, and it is not installed")
     return env, tools
 
 
@@ -417,6 +443,8 @@ def build(folder, tag):
     command = [*tools, "node", "scripts/build-desktop-artifact.ts", "--platform", "mac", "--target", "dmg"]
     command += ["--arch", "arm64", "--build-version", tag.removeprefix("v"), "--output-dir", f"{place}/files"]
     logged("build", command, folder, {**env, "T3CODE_MACOS_LOCAL_SIGNING_DIR": SIGNING})
+    if REUSE_MONITOR not in env:
+        write_json(f"{folder}/{MONITOR}/target/{BUILT_FROM}", {"source": monitor_source(folder)})
     images = glob.glob(f"{place}/files/*.dmg")
     if len(images) != 1:
         raise Stop(f"the build left {len(images)} DMG files in {place}/files")
