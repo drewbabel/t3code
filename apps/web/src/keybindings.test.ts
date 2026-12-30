@@ -497,6 +497,21 @@ describe("resolveShortcutCommand", () => {
     assert.equal(resolve("KeyE", ">"), "composer.increaseEffort");
   });
 
+  it("keeps the account and model cycling chords apart from the Command pickers", () => {
+    const resolve = (key: string, modifier: "ctrlKey" | "metaKey", platform = "MacIntel") =>
+      resolveShortcutCommand(
+        event({ key, [modifier]: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform, context: { composerFocus: true, editableFocus: true } },
+      );
+    assert.equal(resolve("A", "ctrlKey"), "composer.cycleAccount");
+    assert.equal(resolve("M", "ctrlKey"), "composer.cycleModel");
+    assert.equal(resolve("A", "metaKey"), "composer.mode");
+    assert.equal(resolve("M", "metaKey"), "modelPicker.toggle");
+    assert.equal(resolve("A", "ctrlKey", "Linux"), "composer.mode");
+    assert.equal(resolve("M", "ctrlKey", "Linux"), "modelPicker.toggle");
+  });
+
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },

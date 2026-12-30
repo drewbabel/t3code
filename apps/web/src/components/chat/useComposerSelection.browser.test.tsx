@@ -14,6 +14,12 @@ import { page } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
+  favorites: [] as Array<{ provider: string; model: string }>,
+}));
+
+vi.mock(import("../../hooks/useSettings"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  readEnvironmentModelPreferences: (() => ({ favorites: mocks.favorites })) as never,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
@@ -35,6 +41,10 @@ vi.mock(import("../../state/threads"), async (original) => {
 import { render } from "../../../test/render";
 import { queuedRunEditDraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../../rpc/atomRegistry";
+import { getAppModelOptionsForInstance } from "../../modelSelection";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { toastManager } from "../ui/toast";
+import { useComposerModelCycle } from "./useComposerModelCycle";
 import { useComposerSelection } from "./useComposerSelection";
 
 // Kept alive so a shell set before the hook mounts is still there when it saves a pick.
@@ -43,6 +53,7 @@ const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pi
 function setup() {
   const setModelSelection = vi.fn<(value: unknown) => Promise<AtomCommandResult<void, unknown>>>();
   mocks.setModelSelection = setModelSelection;
+  mocks.favorites = [];
   return { setModelSelection };
 }
 
@@ -202,4 +213,148 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+const [firstAccount, disabledAccount, secondAccount] = [
+  ProviderInstanceId.make("claudeAgent"),
+  ProviderInstanceId.make("codex"),
+  ProviderInstanceId.make("claude_2"),
+];
+const claude = ProviderDriverKind.make("claudeAgent");
+const accounts = [firstAccount, disabledAccount, secondAccount].map(
+  (instanceId): ServerProvider => ({
+    ...providers[0]!,
+    instanceId,
+    driver: claude,
+    enabled: instanceId !== disabledAccount,
+    models: ["opus", "sonnet", "haiku"].map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select" as const,
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High", isDefault: true },
+            ],
+          },
+        ],
+      },
+    })),
+  }),
+);
+const accountEntries = deriveProviderInstanceEntries(accounts);
+const accountModels = new Map(
+  accountEntries.map((entry) => [
+    entry.instanceId,
+    getAppModelOptionsForInstance(DEFAULT_UNIFIED_SETTINGS, entry),
+  ]),
+);
+
+function CycleKeys(props: { thread: EnvironmentThreadShell; locked?: boolean }) {
+  const target = scopeThreadRef(environmentId, props.thread.id);
+  const draft = useComposerDraftStore((store) => store.getComposerDraft(target));
+  const selection =
+    (draft?.activeProvider && draft.modelSelectionByProvider[draft.activeProvider]) ||
+    props.thread.modelSelection;
+  const { onProviderModelSelectStable } = useComposerSelection({
+    environmentId,
+    composerDraftTarget: target,
+    draftThread: null,
+    activeThread: props.thread,
+    activeRuntime: null,
+    activeProjectSettings: { settings: { newWorktreesStartFromOrigin: false } },
+    settings: DEFAULT_UNIFIED_SETTINGS,
+    providerStatuses: accounts,
+    lockedProvider: null,
+    supportsProviderSwitchingViaHandoff: true,
+    multipleModelSelections: null,
+    runtimeMode: "full-access",
+    isLocalDraftThread: true,
+    canOverrideServerThreadEnvMode: false,
+    setPendingServerThreadEnvModeEntry: () => {},
+    setPendingServerThreadStartFromOriginByThreadId: () => {},
+    scheduleComposerFocus: () => {},
+  });
+  const { cycleAccount, cycleFavoriteModel } = useComposerModelCycle({
+    disabled: false,
+    environmentId,
+    settings: DEFAULT_UNIFIED_SETTINGS,
+    providerStatuses: accounts,
+    instanceEntries: accountEntries,
+    modelOptionsByInstance: accountModels,
+    selection,
+    reportedSelection: null,
+    lockedProvider: props.locked ? ProviderDriverKind.make("cursor") : null,
+    lockedContinuationGroupKey: null,
+    getModelDisabledReason: () => null,
+    onProviderModelSelect: onProviderModelSelectStable,
+    clearMultipleModels: () => {},
+  });
+  return (
+    <>
+      <output>
+        {[
+          selection.instanceId,
+          selection.model,
+          selection.options?.map((option) => option.value).join() ?? "default",
+        ].join(" ")}
+      </output>
+      <button type="button" onClick={cycleAccount}>
+        Next account
+      </button>
+      <button type="button" onClick={cycleFavoriteModel}>
+        Next model
+      </button>
+    </>
+  );
+}
+
+function accountThread(id: string) {
+  const modelSelection = createModelSelection(firstAccount, "opus", [
+    { id: "effort", value: "low" },
+  ]);
+  return { environmentId, id: ThreadId.make(id), modelSelection } as EnvironmentThreadShell;
+}
+
+it("cycles accounts with their model and effort, then only that account's favorites", async () => {
+  setup();
+  mocks.favorites = [
+    { provider: secondAccount, model: "haiku" },
+    { provider: secondAccount, model: "sonnet" },
+    { provider: firstAccount, model: "opus" },
+  ];
+  await using _screen = await render(<CycleKeys thread={accountThread("thread-cycle")} />);
+  const shown = page.getByRole("status");
+  const nextModel = page.getByRole("button", { name: "Next model" });
+  const nextAccount = page.getByRole("button", { name: "Next account" });
+
+  await nextAccount.click();
+  await expect.element(shown).toHaveTextContent("claude_2 opus low");
+  await nextModel.click();
+  await expect.element(shown).toHaveTextContent("claude_2 sonnet default");
+  await nextModel.click();
+  await expect.element(shown).toHaveTextContent("claude_2 haiku default");
+  await nextModel.click();
+  await expect.element(shown).toHaveTextContent("claude_2 sonnet default");
+  await nextAccount.click();
+  await expect.element(shown).toHaveTextContent("claudeAgent sonnet default");
+});
+
+it("leaves the selection alone when there is no favorite or no account to move to", async () => {
+  setup();
+  using toast = vi.spyOn(toastManager, "add");
+  await using _screen = await render(<CycleKeys thread={accountThread("thread-stay")} locked />);
+  await page.getByRole("button", { name: "Next model" }).click();
+  await page.getByRole("button", { name: "Next account" }).click();
+
+  expect(toast.mock.calls.map(([options]) => options.title)).toEqual([
+    expect.stringMatching(/^No favorite models in .+\. Star models in the model picker\.$/),
+    expect.stringMatching(/ is unavailable in this thread\./),
+  ]);
+  await expect.element(page.getByRole("status")).toHaveTextContent("claudeAgent opus low");
 });
