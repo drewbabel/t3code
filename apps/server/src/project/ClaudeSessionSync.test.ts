@@ -1090,6 +1090,207 @@ it.effect("fills in the terminal messages that an older sync left out", () =>
   }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
 );
 
+const command = (name: string) => `<command-name>/${name}</command-name>`;
+const fromCommand = { ...answered, promptSource: undefined };
+
+it.effect("tells T3's turn from a terminal's when T3 restarts after every record", () =>
+  Effect.gen(function* () {
+    const { line, restartWith, texts } = yield* startInT3;
+    const system = (fields: Record<string, unknown>) =>
+      `${JSON.stringify({ type: "system", ...answered, ...fields })}\n`;
+    for (const text of [
+      line("s1", "user", "Asked in T3", own),
+      line("s2", "user", "Asked in the terminal", { ...typedFromT3, parentUuid: "s1" }),
+      line("s3", "user", "Asked in T3 again", { ...own, parentUuid: "s1" }),
+      line("s4", "assistant", "Answered there", { ...answered, parentUuid: "s2" }),
+      line("s5", "assistant", "Answered in T3", { ...answered, parentUuid: "s3" }),
+      system({ uuid: "s6", parentUuid: null, logicalParentUuid: "s4", compactMetadata: {} }),
+      line("s7", "assistant", "After compaction", { ...answered, parentUuid: "s6" }),
+    ]) {
+      yield* restartWith(text);
+    }
+    expect(yield* texts).toEqual(["Asked in the terminal", "Answered there", "After compaction"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("follows turns across read blocks when T3 restarts after every record", () =>
+  Effect.gen(function* () {
+    const { line, restartWith, texts } = yield* startInT3;
+    const record = (
+      id: string,
+      kind: "typed" | "own" | "reply",
+      kilobytes: number,
+      parentUuid?: string,
+    ) =>
+      line(id, kind === "reply" ? "assistant" : "user", id, {
+        ...{ typed: typedFromT3, own, reply: answered }[kind],
+        ...(parentUuid === undefined ? {} : { parentUuid }),
+        pad: "x".repeat(kilobytes * 1024),
+      });
+    const output = `${JSON.stringify({
+      parentUuid: "typed 1",
+      type: "user",
+      message: {
+        role: "user",
+        content: [{ type: "tool_result", content: "x".repeat(1_500_000) }],
+      },
+      uuid: "00000000-0000-4000-8000-000000000001",
+      ...answered,
+    })}\n`;
+    for (const text of [
+      record("typed 1", "typed", 1),
+      output,
+      record("reply to a lost record", "reply", 1, "gone"),
+      record("typed 2", "typed", 600, "typed 1"),
+      record("own 1", "own", 600, "typed 1"),
+      record("reply to typed 2", "reply", 1, "typed 2"),
+      record("typed 3", "typed", 600, "typed 1"),
+      record("reply without a parent", "reply", 300),
+      record("own 2", "own", 600, "own 1"),
+      record("reply to a reply", "reply", 1, "reply without a parent"),
+      record("own 3", "own", 600, "own 2"),
+      record("typed 4", "typed", 600, "typed 3"),
+      record("T3 reply", "reply", 1, "own 3"),
+      record("T3 reply to a lost record", "reply", 1, "gone too"),
+      record("reply to typed 4", "reply", 1, "typed 4"),
+    ]) {
+      yield* restartWith(text);
+    }
+    expect(yield* texts).toEqual([
+      "typed 1",
+      "reply to a lost record",
+      "typed 2",
+      "reply to typed 2",
+      "typed 3",
+      "reply without a parent",
+      "reply to a reply",
+      "typed 4",
+      "reply to typed 4",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("keeps the turns of two copies apart", () =>
+  Effect.gen(function* () {
+    const { line, startSync, texts, write } = yield* startInT3;
+    const lost = (id: string, text: string) =>
+      line(id, "assistant", text, { ...answered, parentUuid: "gone" });
+    const first = line("s1", "user", "Typed first", typedFromT3);
+    yield* write(first, startedSession);
+    yield* (yield* startSync).syncChanged;
+
+    const sync = yield* startSync;
+    const second = line("s2", "user", "Typed second", typedFromT3);
+    yield* write(second, startedSession, 10);
+    yield* sync.finish(startedId);
+    const inT3 = line("s3", "user", "Asked in T3", own);
+    yield* write(first + second + inT3, startedSession, 20, "-moved");
+    yield* sync.finish(startedId);
+    yield* write(lost("s4", "Answered there"), startedSession, 30);
+    yield* sync.finish(startedId);
+    yield* write(lost("s5", "Answered in T3"), startedSession, 40, "-moved");
+    yield* sync.finish(startedId);
+    expect(yield* texts).toEqual(["Typed first", "Typed second", "Answered there"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("keeps a text that was sent twice in a terminal and once in T3", () =>
+  Effect.gen(function* () {
+    const { append, line, store, texts } = yield* startInT3;
+    yield* store("s1", "user", "Go on");
+    yield* append(
+      line("s1", "user", "Go on", own) +
+        line("s2", "assistant", "Done", answered) +
+        line("s3", "user", "Go on", typedFromT3) +
+        line("s4", "assistant", "Done", answered),
+    );
+    const again = { timestamp: "2026-09-01T10:00:31.000Z" };
+    yield* append(
+      line("s5", "user", "Go on", { ...typedFromT3, ...again }) +
+        line("s6", "assistant", "Done", { ...answered, ...again }),
+    );
+    yield* append("");
+    expect((yield* texts).toSorted()).toEqual(["Done", "Done", "Go on", "Go on", "Go on"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("adds both terminals' messages once when two have the same chat open", () =>
+  Effect.gen(function* () {
+    const { line, restartWith, texts } = yield* startInT3;
+    const plain = { timestamp: later };
+    for (const text of [
+      line("s1", "user", "Asked in T3", own),
+      line("s2", "user", "First terminal", { ...typedFromT3, parentUuid: "s1" }),
+      line("s3", "user", "Second terminal", { ...plain, parentUuid: "s1" }),
+      line("s4", "assistant", "To the first", { ...answered, parentUuid: "s2" }),
+      line("s5", "assistant", "To the second", { ...plain, parentUuid: "s3" }),
+      line("s6", "assistant", "To T3", { ...answered, parentUuid: "s1" }),
+    ]) {
+      yield* restartWith(text);
+    }
+    expect(yield* texts).toEqual([
+      "First terminal",
+      "Second terminal",
+      "To the first",
+      "To the second",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+it.effect("adds only what is new when compaction rewrote the transcript", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { append, line, store, texts, transcriptPath } = yield* startInT3;
+    yield* store("s1", "user", "Asked in T3");
+    yield* store("s2", "assistant", "Answered in T3");
+    yield* append(
+      line("s1", "user", "Asked in T3", own) +
+        line("s2", "assistant", "Answered in T3", answered) +
+        line("s3", "user", "Asked in the terminal", typedFromT3) +
+        line("s4", "assistant", "Answered there", answered),
+    );
+    yield* fileSystem.writeFileString(transcriptPath(startedSession), "");
+    yield* append(
+      line("s5", "user", "A summary", { ...typedFromT3, isCompactSummary: true }) +
+        line("s4", "assistant", "Answered there", { ...answered, parentUuid: "s5" }) +
+        line("s6", "user", "Asked after it", typedFromT3) +
+        line("s7", "user", "Asked in T3 after it", own),
+    );
+    yield* append("");
+    expect((yield* texts).toSorted()).toEqual([
+      "Answered in T3",
+      "Answered there",
+      "Asked after it",
+      "Asked in T3",
+      "Asked in the terminal",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+// Commands name no sender
+it.effect.fails("keeps a command typed first in a terminal that T3 opened", () =>
+  Effect.gen(function* () {
+    const { append, line, texts } = yield* startInT3;
+    yield* append(line("s1", "user", "Asked in T3", own));
+    yield* append(line("s2", "user", command("compact"), fromCommand));
+    expect(yield* texts).toEqual(["/compact"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
+// Commands name no sender
+it.effect.fails("keeps a command typed in a terminal after T3 sent the same one", () =>
+  Effect.gen(function* () {
+    const { append, line, store, texts } = yield* startInT3;
+    yield* store("s1", "user", "/compact");
+    yield* append(
+      line("s1", "user", command("compact"), fromCommand) +
+        line("s2", "user", "Asked in the terminal", typedFromT3),
+    );
+    yield* append(line("s3", "user", command("compact"), fromCommand));
+    expect((yield* texts).toSorted()).toEqual(["/compact", "/compact", "Asked in the terminal"]);
+  }).pipe(Effect.scoped, Effect.provide(layerPersistence)),
+);
+
 const holdReads = Effect.fnUntraced(function* <A, E, R>(
   beforeOpen: { wait: Effect.Effect<void> },
   effect: Effect.Effect<A, E, R>,
