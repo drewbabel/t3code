@@ -127,6 +127,9 @@ const DownloadAttempts = Schema.fromJsonString(
 const decodeDownloadAttempts = Schema.decodeUnknownOption(DownloadAttempts);
 const encodeDownloadAttempts = Schema.encodeEffect(DownloadAttempts);
 
+const LocalBuildMetadata = Schema.Struct({ t3codeLocalBuild: Schema.optional(Schema.Boolean) });
+const decodeLocalBuildMetadata = Schema.decodeEffect(Schema.fromJsonString(LocalBuildMetadata));
+
 const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
 const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressInfo);
@@ -553,13 +556,25 @@ export const make = Effect.gen(function* () {
     ? yield* dpkgOwnsExecutable()
     : Option.isSome(config.appImagePath);
 
+  // A release would replace the changes in a build signed by scripts/sign-macos-local.ts.
+  const localBuild =
+    environment.platform === "darwin" && environment.isPackaged
+      ? yield* fileSystem
+          .readFileString(environment.path.join(environment.appRoot, "package.json"))
+          .pipe(
+            Effect.flatMap(decodeLocalBuildMetadata),
+            Effect.map((metadata) => metadata.t3codeLocalBuild === true),
+            Effect.orElseSucceed(() => false),
+          )
+      : false;
+
   const officialFeed = Option.exists(
     appUpdateYmlConfig,
     (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
-  const manualInstall =
+  const extractedAppImage =
     (mockUpdates || officialFeed) &&
     environment.platform === "linux" &&
     environment.isPackaged &&
@@ -573,6 +588,7 @@ export const make = Effect.gen(function* () {
       Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
       Effect.orElseSucceed(() => false),
     ));
+  const manualInstall = localBuild || extractedAppImage;
 
   const resolveDisabledReason = Effect.sync(() => {
     return Option.fromNullishOr(
@@ -1084,6 +1100,7 @@ export const make = Effect.gen(function* () {
     Ref.get(notAppliedVersionRef).pipe(
       Effect.map((notAppliedVersion) => ({
         ...createBaseUpdateState(channel, disabledReason, manualInstall, environment),
+        ...(localBuild ? { localBuild: true as const } : {}),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
