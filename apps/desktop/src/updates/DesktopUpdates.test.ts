@@ -116,6 +116,68 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(harness.layer));
   });
 
+  it.effect.each([
+    ["the release feed", {}],
+    [
+      "a managed feed",
+      {
+        policy: {
+          ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+          feedUrl: "https://updates.example.com",
+          message: "Managed.",
+        },
+      },
+    ],
+  ] as const)("reports a release from %s to a local build without installing it", ([, options]) => {
+    const harness = makeHarness({
+      ...options,
+      localBuild: true,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const desktop = yield* DesktopState.DesktopState;
+        yield* updates.configure;
+        assert.isFalse(yield* Ref.get(desktop.canInstallUpdates));
+
+        yield* TestClock.adjust("15 seconds");
+        harness.emit("resume");
+        yield* TestClock.adjust("1 hour");
+        assert.equal(harness.checkCount(), 3);
+        const offer = yield* updates.getState;
+        assert.equal(offer.status, "manual");
+        assert.equal(offer.availableVersion, "1.2.4");
+        assert.isTrue((yield* encodeUpdateState(offer)).localBuild);
+
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.isFalse((yield* updates.installPrepared("1.2.4")).accepted);
+        assert.equal(harness.downloadCount(), 0);
+        assert.deepEqual(harness.installSteps, []);
+        assert.isFalse(yield* Ref.get(desktop.quitting));
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("clears a local build's notice once it runs the release", () => {
+    const harness = makeHarness({
+      localBuild: true,
+      appVersion: "1.2.4",
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { state } = yield* updates.check("menu");
+        assert.equal(state.status, "up-to-date");
+        assert.isNull(state.availableVersion);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("re-checks an offered update without announcing it again", () => {
     const harness = makeHarness();
 
