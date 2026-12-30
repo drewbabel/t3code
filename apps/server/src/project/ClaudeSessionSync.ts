@@ -54,7 +54,8 @@ const BLOCK_BYTES = 1024 * 1024;
 const MAX_RECORD_BYTES = 256 * 1024 * 1024;
 const SHORT_RECORD_BYTES = 2 * 1024;
 const TAIL_BYTES = 4 * 1024;
-const MAX_KNOWN_RECORDS = 4096;
+// About 10 MB
+const MAX_KEPT_TURNS = 100_000;
 const ACTIVE_THREAD_MS = Duration.toMillis("1 day");
 const PROJECT_RETRY_MS = Duration.toMillis("5 minutes");
 const FOLDER_CACHE_MS = Duration.toMillis("1 minute");
@@ -113,6 +114,36 @@ function sentFromTerminal(record: typeof RecordOrigin.Type): boolean | undefined
   return queued?.commandMode === "prompt" && origin === undefined ? false : undefined;
 }
 
+// Names the parent until known
+type TurnState = boolean | string | undefined;
+
+function readTurn(record: typeof RecordOrigin.Type): TurnState {
+  const { entrypoint, parentUuid, type } = record;
+  const inherits = entrypoint === "t3-code" || type === undefined;
+  const inTerminal = inherits ? sentFromTerminal(record) : false;
+  return inTerminal ?? (typeof parentUuid === "string" ? parentUuid : undefined);
+}
+
+function followTurn(
+  known: Map<string, TurnState>,
+  uuid: string,
+  state: TurnState,
+  before: boolean | undefined,
+  isPartial = false,
+): boolean | undefined {
+  const found = typeof state === "string" ? known.get(state) : (state ?? before);
+  const inTerminal = typeof found === "boolean" ? found : isPartial ? undefined : before;
+  known.set(uuid, inTerminal ?? state);
+  return inTerminal;
+}
+
+// Covers start to end
+interface TurnsRead {
+  readonly start: number;
+  readonly end: number;
+  readonly turns: Map<string, TurnState>;
+}
+
 interface TranscriptFile extends AgentSessionScanner.ClaudeHome {
   readonly filePath: string;
 }
@@ -139,10 +170,9 @@ const importedSources = (runtimePayload: unknown) =>
     Option.getOrElse((): ReadonlyArray<AgentSessionImportSource> => []),
   );
 
-const isUnchanged = (
-  source: AgentSessionImportSource,
-  identity: ReturnType<typeof AgentSessionScanner.transcriptIdentity>,
-) =>
+type TranscriptIdentity = ReturnType<typeof AgentSessionScanner.transcriptIdentity>;
+
+const isUnchanged = (source: AgentSessionImportSource, identity: TranscriptIdentity) =>
   source.tailHash !== undefined &&
   source.size === identity.size &&
   source.mtimeMs === identity.mtimeMs &&
@@ -170,36 +200,18 @@ export const make = Effect.gen(function* () {
     { readonly untilMs: number; readonly match: AgentSessionScanner.AgentSessionProjectMatch }
   >();
   const signedIn = new Map<string, { readonly untilMs: number; readonly owner: string }>();
-  // True inside terminal turns
-  const knownRecords = new Map<string, boolean>();
-
-  const followTurn = (record: typeof RecordOrigin.Type, before: boolean): boolean => {
-    const { entrypoint, parentUuid, uuid } = record;
-    if (typeof uuid !== "string") return before;
-    const known = typeof parentUuid === "string" ? knownRecords.get(parentUuid) : undefined;
-    const inTerminal =
-      entrypoint === "t3-code"
-        ? (sentFromTerminal(record) ?? known ?? before)
-        : record.type === undefined && (known ?? before);
-    knownRecords.set(uuid, inTerminal);
-    return inTerminal;
-  };
-
-  const forgetOldRecords = Effect.sync(() => {
-    for (const uuid of knownRecords.keys()) {
-      if (knownRecords.size <= MAX_KNOWN_RECORDS) return;
-      knownRecords.delete(uuid);
-    }
-  });
+  // Saves reading parents again
+  const turnsRead = new Map<string, TurnsRead>();
 
   const readRecords = Effect.fnUntraced(function* (
     file: FileSystem.File,
     offset: number,
-    blockBytes: number,
+    end: number,
+    blockBytes = BLOCK_BYTES,
   ) {
     for (let bytes = blockBytes; bytes <= MAX_RECORD_BYTES; bytes *= 4) {
       yield* file.seek(BigInt(offset), "start");
-      const block = Option.getOrNull(yield* file.readAlloc(bytes));
+      const block = Option.getOrNull(yield* file.readAlloc(Math.min(bytes, end - offset)));
       if (block === null) return null;
       const length = block.lastIndexOf(10) + 1;
       if (length > 0) {
@@ -214,7 +226,8 @@ export const make = Effect.gen(function* () {
           if (record !== undefined) records.push(record);
           start = end + 1;
         }
-        return { endOffset: offset + length, records };
+        const firstEnd = offset + contents.indexOf(10) + 1;
+        return { firstEnd, endOffset: offset + length, records };
       }
       if (block.byteLength < bytes) return null;
     }
@@ -280,7 +293,7 @@ export const make = Effect.gen(function* () {
 
   const importTranscript = Effect.fn("ClaudeSessionSync.importTranscript")(function* (
     transcript: TranscriptFile,
-    identity: ReturnType<typeof AgentSessionScanner.transcriptIdentity>,
+    identity: TranscriptIdentity,
     now: number,
   ) {
     const { filePath } = transcript;
@@ -290,13 +303,14 @@ export const make = Effect.gen(function* () {
     let cwd: string | null = null;
     let owner: string | undefined;
     let endOffset = 0;
+    const known = new Map<string, TurnState>();
     let inTerminal = false;
     const tailHash = yield* Effect.scoped(
       Effect.gen(function* () {
         const file = yield* fileSystem.open(filePath, { flag: "r" });
         while (endOffset < identity.size) {
           const bytes = endOffset === 0 ? HEAD_BLOCK_BYTES : BLOCK_BYTES;
-          const block = yield* readRecords(file, endOffset, bytes);
+          const block = yield* readRecords(file, endOffset, identity.size, bytes);
           if (block === null) break;
           endOffset = block.endOffset;
           for (const value of block.records) {
@@ -304,7 +318,9 @@ export const make = Effect.gen(function* () {
             if (origin?.type === "session-owner") {
               owner = `${origin.accountUuid}\0${origin.organizationUuid}`;
             }
-            if (origin !== null) inTerminal = followTurn(origin, inTerminal);
+            if (typeof origin?.uuid === "string") {
+              inTerminal = followTurn(known, origin.uuid, readTurn(origin), inTerminal) ?? false;
+            }
             if (origin?.type === "user" || origin?.type === "assistant") {
               // Older versions omit entrypoint
               isChat ??= origin.entrypoint === undefined || origin.entrypoint === "cli";
@@ -358,59 +374,159 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const readMessages = (
-    values: ReadonlyArray<unknown>,
-    fallbackTimestamp: string,
-    before: boolean,
-  ) => {
-    let inTerminal = before;
-    const messages: Array<KeyedMessage> = [];
-    const titles: Array<string> = [];
-    let customTitle: string | undefined;
-    let contextTokens: number | null | undefined;
-    for (const value of values) {
-      const origin = Option.getOrNull(decodeOrigin(value));
-      if (origin === null) continue;
-      inTerminal = followTurn(origin, inTerminal);
-      const inherited = origin.entrypoint === "t3-code";
-      if (inherited && !inTerminal) continue;
-      const record = AgentSessionScanner.readClaudeRecord(value, fallbackTimestamp);
-      if (record === null) continue;
-      if (record.title !== undefined) titles.push(record.title);
-      customTitle = record.customTitle ?? customTitle;
-      if (record.contextTokens !== undefined) contextTokens = record.contextTokens;
-      if (record.message !== null && typeof origin.uuid === "string") {
-        messages.push({
-          key: origin.uuid,
-          inTerminal: inherited || origin.entrypoint === "cli",
-          inherited,
-          typed: sentFromTerminal(origin) === true,
-          replyId:
-            Predicate.isObject(origin.message) && typeof origin.message.id === "string"
-              ? origin.message.id
-              : undefined,
-          message: record.message,
+  const readChanges = Effect.fnUntraced(function* (
+    { filePath, size, mtimeMs }: TranscriptIdentity,
+    source: AgentSessionImportSource | undefined,
+    now: number,
+  ) {
+    const file = yield* fileSystem.open(filePath, { flag: "r" });
+    const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(mtimeMs ?? now));
+    const isAppended =
+      source?.tailHash !== undefined &&
+      source.size <= size &&
+      source.tailHash === (yield* readTailHash(file, source.size));
+    const syncedSize = isAppended ? source.size : 0;
+    const before = isAppended ? source.inTerminal : false;
+    // Older syncs left gaps
+    let endOffset = before === undefined ? 0 : syncedSize;
+    let start = endOffset;
+    let known = new Map<string, TurnState>();
+    const kept = isAppended ? turnsRead.get(filePath) : undefined;
+    if (kept?.end === endOffset) ({ start, turns: known } = kept);
+
+    let inTerminal: boolean | undefined = before ?? false;
+    let last: string | undefined;
+    const needed: Array<string> = [];
+    let bytes = BLOCK_BYTES;
+    // Parents lie further back
+    const findParents = Effect.fnUntraced(function* () {
+      while (start > 0 && needed.some((uuid) => typeof known.get(uuid) !== "boolean")) {
+        const from = Math.max(0, start - bytes);
+        bytes *= 2;
+        const older = new Map<string, TurnState>();
+        let newest: string | undefined;
+        let firstEnd = start;
+        for (let offset = from; offset < start;) {
+          const block = yield* readRecords(file, offset, start);
+          if (block === null) break;
+          if (offset === from) firstEnd = block.firstEnd;
+          offset = block.endOffset;
+          for (const value of block.records) {
+            const origin = Option.getOrNull(decodeOrigin(value));
+            if (typeof origin?.uuid !== "string") continue;
+            newest = origin.uuid;
+            older.set(newest, readTurn(origin));
+          }
+        }
+        // The last sync ended here
+        if (start === syncedSize && newest !== undefined) older.set(newest, before);
+        for (const [uuid, state] of known) older.set(uuid, state);
+        known = older;
+        // Its first line is cut
+        start = from === 0 ? 0 : firstEnd;
+        let earlier = start > 0 ? undefined : false;
+        for (const [uuid, state] of known) {
+          earlier = followTurn(known, uuid, state, earlier, start > 0);
+        }
+        const state = last === undefined ? before : known.get(last);
+        inTerminal = typeof state === "boolean" ? state : undefined;
+      }
+      needed.length = 0;
+    });
+    const entries: Array<{
+      readonly isGap: boolean;
+      readonly turn: string | undefined;
+      readonly record: NonNullable<ReturnType<typeof AgentSessionScanner.readClaudeRecord>>;
+      readonly message: KeyedMessage | undefined;
+    }> = [];
+    while (endOffset < size) {
+      const isGap = endOffset < syncedSize;
+      const block = yield* readRecords(file, endOffset, isGap ? syncedSize : size);
+      if (block === null) break;
+      endOffset = block.endOffset;
+      for (const value of block.records) {
+        const origin = Option.getOrNull(decodeOrigin(value));
+        if (origin === null) continue;
+        const uuid = typeof origin.uuid === "string" ? origin.uuid : undefined;
+        if (uuid !== undefined) {
+          inTerminal = followTurn(known, uuid, readTurn(origin), inTerminal, start > 0);
+          last = uuid;
+        }
+        const inherited = origin.entrypoint === "t3-code";
+        if (inherited ? uuid === undefined || inTerminal === false : isGap) continue;
+        const record = AgentSessionScanner.readClaudeRecord(value, fallbackTimestamp);
+        if (record === null) continue;
+        if (inherited && uuid !== undefined) needed.push(uuid);
+        entries.push({
+          isGap,
+          turn: inherited ? uuid : undefined,
+          record,
+          message:
+            record.message === null || uuid === undefined
+              ? undefined
+              : {
+                  key: uuid,
+                  inTerminal: inherited || origin.entrypoint === "cli",
+                  inherited,
+                  typed: sentFromTerminal(origin) === true,
+                  replyId:
+                    Predicate.isObject(origin.message) && typeof origin.message.id === "string"
+                      ? origin.message.id
+                      : undefined,
+                  message: record.message,
+                },
         });
       }
+      yield* findParents();
     }
-    return { messages, titles, title: customTitle ?? titles.at(-1), contextTokens, inTerminal };
+    if (last !== undefined) needed.push(last);
+    yield* findParents();
+
+    const shown = entries.filter(({ turn }) => turn === undefined || known.get(turn) === true);
+    const records = shown.flatMap(({ isGap, record }) => (isGap ? [] : [record]));
+    const titles = records.flatMap(({ title }) => title ?? []);
+    const read: TurnsRead = { start, end: endOffset, turns: known };
+    return {
+      messages: shown.flatMap(({ message }) => message ?? []),
+      titles,
+      title:
+        records.findLast(({ customTitle }) => customTitle !== undefined)?.customTitle ??
+        titles.at(-1),
+      contextTokens: records.findLast(({ contextTokens }) => contextTokens !== undefined)
+        ?.contextTokens,
+      inTerminal: inTerminal === true,
+      isAppended,
+      endOffset,
+      tailHash: yield* readTailHash(file, endOffset),
+      turnsRead: read,
+    };
+  }, Effect.scoped);
+
+  const keepTurns = (filePath: string, read: TurnsRead) => {
+    turnsRead.delete(filePath);
+    turnsRead.set(filePath, read);
+    let count = 0;
+    for (const [key, { turns }] of [...turnsRead].reverse()) {
+      count += turns.size;
+      if (count > MAX_KEPT_TURNS && key !== filePath) turnsRead.delete(key);
+    }
   };
 
   const addRecords = Effect.fn("ClaudeSessionSync.addRecords")(function* (
     threadId: ThreadId,
-    read: Omit<ReturnType<typeof readMessages>, "inTerminal">,
+    read: Effect.Success<ReturnType<typeof readChanges>>,
     syncedTitle: string | undefined,
-    reread: boolean,
   ) {
     const { title, titles, contextTokens } = read;
-    if (read.messages.length === 0 && title === undefined) return syncedTitle;
+    const reread = !read.isAppended;
+    const startedHere = !threadId.startsWith("import:");
+    if (read.messages.length === 0 && (startedHere || title === undefined)) return syncedTitle;
     const {
       thread,
       messages: stored,
       runs,
       providerThreads,
     } = yield* orchestrator.getThreadRecords(threadId, ["messages", "runs", "providerThreads"]);
-    const startedHere = !threadId.startsWith("import:");
     const createdAtMs = DateTime.toEpochMillis(thread.createdAt);
     // Own turns already stored
     const seen = new Set<string>();
@@ -628,6 +744,55 @@ export const make = Effect.gen(function* () {
       runtimePayload: {},
     });
 
+  // False means start over
+  const syncChat = Effect.fnUntraced(function* (
+    transcript: TranscriptFile,
+    threadId: ThreadId,
+    now: number,
+  ) {
+    const { filePath, accounts } = transcript;
+    const stats = Option.getOrNull(yield* Effect.option(fileSystem.stat(filePath)));
+    if (stats === null || stats.type !== "File") return true;
+    const identity = AgentSessionScanner.transcriptIdentity(filePath, stats);
+    const source = yield* findSource(threadId, filePath);
+    if (source?.inTerminal !== undefined && isUnchanged(source, identity)) return true;
+    const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+    const account = accounts.find(
+      (entry) => entry.providerInstanceId === thread.providerInstanceId,
+    );
+    if (thread.deletedAt !== null || account?.showChats === false) {
+      skipUntilMs.set(filePath, Infinity);
+      return true;
+    }
+    const read = yield* readChanges(identity, source, now);
+    return yield* threadCommands.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+        if (thread.deletedAt !== null) return true;
+        if (!Equal.equals(yield* findSource(threadId, filePath), source)) return false;
+        const syncedTitle = yield* addRecords(threadId, read, source?.syncedTitle);
+        const sessionId = path.basename(filePath, ".jsonl");
+        if (source === undefined) yield* persistRuntime(thread, sessionId, now);
+        yield* runtimes.recordImportedTranscript({
+          threadId,
+          source: {
+            provider: "claudeAgent",
+            providerInstanceId: source?.providerInstanceId ?? thread.providerInstanceId,
+            providerSessionId: sessionId,
+            ...identity,
+            size: read.endOffset,
+            ...(read.tailHash === undefined ? {} : { tailHash: read.tailHash }),
+            ...(syncedTitle === undefined ? {} : { syncedTitle }),
+            inTerminal: read.inTerminal,
+          },
+        });
+        keepTurns(filePath, read.turnsRead);
+        return true;
+      }),
+    );
+  });
+
   const syncTranscript = Effect.fn("ClaudeSessionSync.syncTranscript")(function* (
     transcript: TranscriptFile,
   ) {
@@ -644,103 +809,11 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    yield* threadCommands.withLock(
-      threadId,
-      Effect.scoped(
-        Effect.gen(function* () {
-          const source = yield* findSource(threadId, filePath);
-          if (source?.inTerminal !== undefined && isUnchanged(source, identity)) return;
-          const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
-          const account = transcript.accounts.find(
-            ({ providerInstanceId }) => providerInstanceId === thread.providerInstanceId,
-          );
-          if (thread.deletedAt !== null || account?.showChats === false) {
-            skipUntilMs.set(filePath, Infinity);
-            return;
-          }
-          const file = yield* fileSystem.open(filePath, { flag: "r" });
-          const fallbackTimestamp = DateTime.formatIso(
-            DateTime.makeUnsafe(identity.mtimeMs ?? now),
-          );
-          const isAppended =
-            source?.tailHash !== undefined &&
-            source.size <= identity.size &&
-            source.tailHash === (yield* readTailHash(file, source.size));
-          let syncedTitle = source?.syncedTitle;
-          let inTerminal = isAppended && source.inTerminal === true;
-          const record = Effect.fnUntraced(function* (size: number) {
-            const tailHash = yield* readTailHash(file, size);
-            if (source === undefined) yield* persistRuntime(thread, sessionId, now);
-            yield* runtimes.recordImportedTranscript({
-              threadId,
-              source: {
-                provider: "claudeAgent",
-                providerInstanceId: source?.providerInstanceId ?? thread.providerInstanceId,
-                providerSessionId: sessionId,
-                ...identity,
-                size,
-                ...(tailHash === undefined ? {} : { tailHash }),
-                ...(syncedTitle === undefined ? {} : { syncedTitle }),
-                inTerminal,
-              },
-            });
-          });
-          let offset = 0;
-          // Fills older sync gaps
-          while (isAppended && source.inTerminal === undefined && offset < source.size) {
-            const block = yield* readRecords(file, offset, BLOCK_BYTES);
-            if (block === null) break;
-            const read = readMessages(block.records, fallbackTimestamp, inTerminal);
-            const messages = read.messages.filter(({ inherited }) => inherited);
-            yield* addRecords(
-              threadId,
-              { messages, titles: [], title: undefined, contextTokens: undefined },
-              undefined,
-              false,
-            );
-            offset = block.endOffset;
-            inTerminal = read.inTerminal;
-          }
-          offset = isAppended ? source.size : 0;
-          const whole = { messages: [], titles: [] } as {
-            messages: Array<KeyedMessage>;
-            titles: Array<string>;
-            title?: string | undefined;
-            contextTokens?: number | null | undefined;
-          };
-          while (offset < identity.size) {
-            const block = yield* readRecords(file, offset, BLOCK_BYTES);
-            if (block === null) break;
-            const read = readMessages(block.records, fallbackTimestamp, inTerminal);
-            offset = block.endOffset;
-            inTerminal = read.inTerminal;
-            if (isAppended) {
-              syncedTitle = yield* addRecords(threadId, read, syncedTitle, false);
-              if (offset < identity.size) yield* record(offset);
-              continue;
-            }
-            whole.messages.push(...read.messages);
-            whole.titles.push(...read.titles);
-            whole.title = read.title ?? whole.title;
-            if (read.contextTokens !== undefined) whole.contextTokens = read.contextTokens;
-          }
-          if (!isAppended) {
-            syncedTitle = yield* addRecords(
-              threadId,
-              { ...whole, title: whole.title, contextTokens: whole.contextTokens },
-              syncedTitle,
-              true,
-            );
-          }
-          yield* record(offset);
-        }),
-      ),
-    );
+    yield* Effect.repeat(syncChat(transcript, threadId, now), { until: (isDone) => isDone });
   });
 
   const syncSafely = (transcript: TranscriptFile) =>
     syncTranscript(transcript).pipe(
-      Effect.ensuring(forgetOldRecords),
       oneAtATime.withPermits(1),
       Effect.catch((cause) =>
         Effect.logWarning("Could not sync a Claude Code session", {
