@@ -164,13 +164,13 @@ describe("createThreadNotificationGate answers", () => {
     return { ...rest, elapse, kinds, [Symbol.dispose]: () => timers[Symbol.dispose]() };
   }
 
-  it("notifies an answer once through later runs, then the thread coming to rest", () => {
+  it("notifies an answer at once, and once through later runs, then the thread coming to rest", () => {
     using t = answers();
     t.observe(working);
     t.observe(held(1));
+    expect(t.kinds()).toEqual(["answer"]);
     t.observe({ ...working, answeredAt: 1 });
     t.elapse();
-    expect(t.kinds()).toEqual(["answer"]);
     t.observe(held(2, 1));
     t.elapse();
     t.observe({ ...working, answeredAt: 1 });
@@ -187,15 +187,6 @@ describe("createThreadNotificationGate answers", () => {
     t.observe(completed(1));
     t.elapse();
     expect(t.kinds()).toEqual(["answer", "completion"]);
-  });
-
-  it("notifies only the completion when the thread comes to rest within the grace", () => {
-    using t = answers();
-    t.observe(working);
-    t.observe(held(1));
-    t.observe(completed(1));
-    t.elapse();
-    expect(t.kinds()).toEqual(["completion"]);
   });
 
   it("lets a run started by the end of the background work replace the completion", () => {
@@ -249,10 +240,9 @@ describe("createThreadNotificationGate answers", () => {
       },
     ],
     [
-      "one opened within the grace",
+      "one the user has seen",
       (t: ReturnType<typeof answers>) => {
         t.observe(working);
-        t.observe(held(1));
         t.observe({ ...held(1), answerSeen: true });
       },
     ],
@@ -269,18 +259,6 @@ describe("createThreadNotificationGate answers", () => {
     t.observe({ ...held(1) });
     t.elapse();
     expect(t.kinds()).toEqual([]);
-  });
-
-  it("pauses an answer while the snapshot is stale", () => {
-    using t = answers();
-    t.observe(working);
-    t.observe(held(1));
-    t.gate.pause();
-    t.elapse();
-    expect(t.kinds()).toEqual([]);
-    t.observe(held(1));
-    t.elapse();
-    expect(t.kinds()).toEqual(["answer"]);
   });
 });
 

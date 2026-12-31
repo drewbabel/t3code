@@ -203,6 +203,45 @@ describe("an answer the user has not opened", () => {
     }
   });
 
+  const track = () => {
+    vi.useFakeTimers();
+    const tracker = createInboxReturnTracker();
+    tracker.observe([{ ...thread("answered", true), lastVisitedAt: "2026-06-01T01:00:00.000Z" }]);
+    return { tracker, [Symbol.dispose]: () => void vi.useRealTimers() };
+  };
+
+  it("leaves Working at the moment it shows as answered, and stays out as the reply goes on", () => {
+    using t = track();
+    const answer = answered("2026-06-01T01:00:00.000Z");
+    const place = (row: typeof answer) => [
+      status(row),
+      t.tracker.observe([row], () => false).isWorking(row),
+    ];
+    expect(place(answer)).toEqual(["answered", false]);
+    expect(place(answered("2026-06-01T01:00:00.000Z", "2026-06-01T02:00:01.000Z"))).toEqual([
+      "answered",
+      false,
+    ]);
+    vi.advanceTimersByTime(2_000);
+    expect(place(answer)).toEqual(["answered", false]);
+    const opened = answered("2026-06-01T02:00:00.000Z");
+    expect(place(opened)).toEqual(["working", true]);
+    const finished = { ...opened, runtime: null };
+    expect(t.tracker.observe([finished], () => false).isWorking(finished)).toBe(true);
+    vi.advanceTimersByTime(2_000);
+    expect(t.tracker.isWorking(finished)).toBe(false);
+  });
+
+  it("holds a thread in view in Working until its visit lands", () => {
+    using t = track();
+    const answer = answered("2026-06-01T01:00:00.000Z");
+    const opened = answered("2026-06-01T02:00:00.000Z");
+    expect(t.tracker.observe([answer], () => true).isWorking(answer)).toBe(true);
+    expect(t.tracker.observe([opened], () => true).isWorking(opened)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.tracker.returnedAt(opened)).toBeUndefined();
+  });
+
   it("gives way to a question", () => {
     const asking = { ...answered("2026-06-01T01:00:00.000Z"), hasPendingUserInput: true };
     expect(status(asking)).toBe("input");
