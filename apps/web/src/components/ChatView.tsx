@@ -14,6 +14,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { defaultOnPickedAccount } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { otherAccountsWeeklyRoom } from "@t3tools/shared/usageLimitsCopy";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
@@ -1058,16 +1059,22 @@ export default function ChatView(props: ChatViewProps) {
       });
     }
   }
-  const draftDefaultModelSelection = draftThread
-    ? resolveProjectSettings(
-        settings,
-        fallbackDraftProject?.id ?? null,
-        fallbackDraftProject ?? undefined,
-      ).settings.defaultModelSelection
-    : null;
   const draftProviders = draftThread
     ? (providersByEnvironment.get(draftThread.environmentId) ?? EMPTY_PROVIDERS)
     : EMPTY_PROVIDERS;
+  const pickedInstanceIds = useComposerDraftStore((store) => store.pickedInstanceIds);
+  const draftDefaultModelSelection = draftThread
+    ? defaultOnPickedAccount(
+        { settings, providers: draftProviders },
+        draftThread.projectId,
+        resolveProjectSettings(
+          settings,
+          fallbackDraftProject?.id ?? null,
+          fallbackDraftProject ?? undefined,
+        ).settings.defaultModelSelection,
+        pickedInstanceIds,
+      )
+    : null;
   const draftResolvedDefaultSelection = draftThread
     ? (draftDefaultModelSelection ??
       resolveProjectDefaultProviderModelSelection(draftProviders, settings, draftThread.projectId))

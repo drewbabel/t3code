@@ -26,6 +26,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { defaultOnPickedAccount } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -384,7 +385,14 @@ export function defaultNewThreadModel(
 ): ModelSelection | null {
   const settings = projectSettingsOf(config, project);
   const options = buildModelOptions(config, null, project?.id ?? null);
-  const projectDefault = settings.defaultModelSelection ?? null;
+  const projectDefault = config
+    ? defaultOnPickedAccount(
+        config,
+        project?.id ?? null,
+        settings.defaultModelSelection ?? null,
+        lastUsed ? [lastUsed.instanceId] : [],
+      )
+    : (settings.defaultModelSelection ?? null);
   const usableDefault =
     projectDefault !== null && findModelOption(config, options, projectDefault) !== null
       ? projectDefault

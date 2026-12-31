@@ -104,3 +104,27 @@ export function replaceHiddenModel(
     ? firstListedModel(source, projectId, provider.instanceId)
     : selection;
 }
+
+// Never crosses providers
+export function defaultOnPickedAccount(
+  source: ModelListSource,
+  projectId: ProjectId | null,
+  selection: ModelSelection | null,
+  pickedInstanceIds: ReadonlyArray<ModelSelection["instanceId"]>,
+): ModelSelection | null {
+  const { settings, providers } = source;
+  const saved = providers.find((provider) => provider.instanceId === selection?.instanceId);
+  // Registry agents differ
+  if (!selection || !saved || saved.driver === "acpRegistry") return selection;
+  const instanceId = pickedInstanceIds.find((picked) => {
+    const provider = providers.find((candidate) => candidate.instanceId === picked);
+    return (
+      provider?.driver === saved.driver &&
+      isProviderRunnable(source, projectId, provider) &&
+      providerInstanceShowsChats(settings.providerInstances[picked]) &&
+      findProviderModel(provider, selection.model) !== undefined &&
+      !isModelHidden(settings, provider, selection.model)
+    );
+  });
+  return instanceId === undefined ? selection : { ...selection, instanceId };
+}

@@ -160,10 +160,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       title={gt`Model`}
       description={
         isProjectScope
-          ? gt`Model for new threads in this project.`
+          ? gt`Model for new threads in this project. They run on the provider account you last picked in a chat.`
           : !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
             ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.`
-            : gt`Default model for new threads. Projects can override it.`
+            : gt`Default model for new threads, which run on the provider account you last picked in a chat. Projects can override it.`
       }
       status={
         mixedModel

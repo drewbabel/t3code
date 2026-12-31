@@ -236,6 +236,7 @@ function mergeComposerDraftStates(
     ...pick("stickyModelSelectionByProvider"),
     ...pick("stickyOptionsByModelByProvider"),
     ...pick("stickyActiveProvider"),
+    ...pick("pickedInstanceIds"),
   };
 }
 
@@ -530,6 +531,7 @@ const PersistedComposerDraftStoreState = Schema.Struct({
     Schema.Record(ProviderInstanceId, Schema.Record(Schema.String, ProviderOptionSelections)),
   ),
   stickyActiveProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
+  pickedInstanceIds: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
 });
 type PersistedComposerDraftStoreState = typeof PersistedComposerDraftStoreState.Type;
 
@@ -669,6 +671,8 @@ interface ComposerDraftStoreState {
     Record<ProviderInstanceId, Partial<Record<string, ReadonlyArray<ProviderOptionSelection>>>>
   >;
   stickyActiveProvider: ProviderInstanceId | null;
+  // Newest first
+  pickedInstanceIds: ReadonlyArray<ProviderInstanceId>;
   getComposerDraft: (target: ComposerThreadTarget) => ComposerThreadDraftState | null;
   /** The project's ordinary draft, or its draft for the group `groupId`. */
   getDraftSessionByLogicalProjectKey: (
@@ -998,6 +1002,7 @@ const EMPTY_PERSISTED_DRAFT_STORE_STATE = Object.freeze<PersistedComposerDraftSt
   stickyModelSelectionByProvider: {},
   stickyOptionsByModelByProvider: {},
   stickyActiveProvider: null,
+  pickedInstanceIds: [],
 });
 
 const EMPTY_IMAGES: ComposerImageAttachment[] = [];
@@ -2263,6 +2268,7 @@ function normalizePersistedDraftThreads(
 
 const isThreadGroup = Schema.is(ThreadGroup);
 const decodePersistedModelSelection = Schema.decodeUnknownOption(ModelSelection);
+const decodePickedInstanceIds = Schema.decodeUnknownOption(Schema.Array(ProviderInstanceId));
 
 /** Storage v3-v5 wrote `provider` and object-shaped options; the schema upgrades both. */
 function normalizePersistedModelSelectionByProvider(
@@ -2725,6 +2731,7 @@ export function partializeComposerDraftStoreState(
       state.stickyOptionsByModelByProvider,
     ),
     stickyActiveProvider: state.stickyActiveProvider,
+    pickedInstanceIds: state.pickedInstanceIds,
   };
 }
 
@@ -2796,6 +2803,10 @@ function normalizeCurrentPersistedComposerDraftStoreState(
         ? seedStickyOptionsByModel(stickyModelSelectionByProvider)
         : compactStickyOptionsByModel(normalizedPersistedState.stickyOptionsByModelByProvider),
     stickyActiveProvider,
+    pickedInstanceIds: Option.getOrElse(
+      decodePickedInstanceIds(normalizedPersistedState.pickedInstanceIds),
+      () => (stickyActiveProvider === null ? [] : [stickyActiveProvider]),
+    ),
   };
 }
 
@@ -3066,6 +3077,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyModelSelectionByProvider: {},
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
+        pickedInstanceIds: [],
         getComposerDraft: (target) => getComposerDraftState(get(), target),
         getDraftSessionByLogicalProjectKey: (logicalProjectKey, groupId) => {
           const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
@@ -3521,15 +3533,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...state.stickyModelSelectionByProvider,
               [normalized.instanceId]: nextSelection,
             };
-            if (Equal.equals(state.stickyModelSelectionByProvider, nextMap)) {
-              return state.stickyActiveProvider === normalized.instanceId
-                ? state
-                : { stickyActiveProvider: normalized.instanceId };
-            }
-            return {
-              stickyModelSelectionByProvider: nextMap,
+            const picked = {
               stickyActiveProvider: normalized.instanceId,
+              pickedInstanceIds: [
+                normalized.instanceId,
+                ...state.pickedInstanceIds.filter((id) => id !== normalized.instanceId),
+              ],
             };
+            if (Equal.equals(state.stickyModelSelectionByProvider, nextMap)) {
+              return state.stickyActiveProvider === normalized.instanceId &&
+                state.pickedInstanceIds[0] === normalized.instanceId
+                ? state
+                : picked;
+            }
+            return { stickyModelSelectionByProvider: nextMap, ...picked };
           });
         },
         applyStickyState: (threadRef, hiddenInstanceIds = []) => {
@@ -4963,6 +4980,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           stickyModelSelectionByProvider: normalizedPersisted.stickyModelSelectionByProvider ?? {},
           stickyOptionsByModelByProvider: normalizedPersisted.stickyOptionsByModelByProvider ?? {},
           stickyActiveProvider: normalizedPersisted.stickyActiveProvider ?? null,
+          pickedInstanceIds: normalizedPersisted.pickedInstanceIds ?? [],
         };
       },
     },

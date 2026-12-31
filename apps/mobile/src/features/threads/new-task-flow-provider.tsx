@@ -3,6 +3,7 @@ import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/pres
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { picksAutomatically } from "@t3tools/client-runtime/state/hidden-chats";
 import { mSource, msg, useMessages } from "gt-react-native";
+import { defaultOnPickedAccount } from "@t3tools/shared/listedModels";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { normalizeSelectionOptions, trimMessageText } from "@t3tools/shared/model";
 import { subscribeAppActive } from "../../lib/appState";
@@ -475,7 +476,14 @@ export function NewTaskFlowProvider(
   );
   const projectDefaultModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
-    projectSettings.settings.defaultModelSelection,
+    selectedEnvironmentServerConfig
+      ? defaultOnPickedAccount(
+          selectedEnvironmentServerConfig,
+          selectedProject?.id ?? null,
+          projectSettings.settings.defaultModelSelection,
+          storedStickyModelSelection ? [storedStickyModelSelection.instanceId] : [],
+        )
+      : projectSettings.settings.defaultModelSelection,
     selectedProject?.id ?? null,
   );
   const stickyModelSelection = resolveDefaultableModelSelection(

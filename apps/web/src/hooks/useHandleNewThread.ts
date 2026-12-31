@@ -29,6 +29,7 @@ import {
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { defaultOnPickedAccount } from "@t3tools/shared/listedModels";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   readHiddenChatInstances,
@@ -137,6 +138,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       getDraftSessionByLogicalProjectKey,
       getDraftSession,
       getDraftThread,
+      pickedInstanceIds,
       applyStickyState,
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
@@ -194,7 +196,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       project?.id ?? null,
       project,
     );
-    const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
+    const targetProviders = environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [];
+    const configuredDefaultModelSelection = defaultOnPickedAccount(
+      { settings: targetServerSettings, providers: targetProviders },
+      projectRef.projectId,
+      projectSettings.settings.defaultModelSelection ?? null,
+      pickedInstanceIds,
+    );
     const fallbackResolution = resolveNewThreadModelSelection({
       defaultSelection:
         configuredDefaultModelSelection ??
@@ -202,12 +210,12 @@ export function createNewThreadHandler(router: AnyRouter) {
         automaticStickyInstance(useComposerDraftStore.getState(), hiddenInstanceIds) !== null
           ? null
           : resolveProjectDefaultProviderModelSelection(
-              environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+              targetProviders,
               targetServerSettings,
               projectRef.projectId,
             )),
       fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
-      providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+      providers: targetProviders,
       settings: targetServerSettings,
       projectId: projectRef.projectId,
       now: Date.now(),
