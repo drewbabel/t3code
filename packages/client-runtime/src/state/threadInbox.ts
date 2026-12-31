@@ -317,7 +317,10 @@ export function createInboxReturnTracker() {
       };
     },
     getSnapshot: () => version,
-    observe(threads: readonly TrackedInboxThread[] | null): {
+    observe(
+      threads: readonly TrackedInboxThread[] | null,
+      isInView?: (thread: ThreadKeyInput) => boolean,
+    ): {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
       readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
     } {
@@ -373,6 +376,7 @@ export function createInboxReturnTracker() {
           completedAt =
             endedAt !== previous.endedAt ? endedAt : (previous.pending?.completedAt ?? null);
           const actionable =
+            (answered && isInView?.(thread) === false) ||
             thread.hasPendingApprovals ||
             thread.hasPendingUserInput ||
             thread.pendingSubagentRequest != null ||

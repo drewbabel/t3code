@@ -205,7 +205,12 @@ import {
   isThreadTriageAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
-import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
+import {
+  closeThreadPopout,
+  isThreadPoppedOut,
+  isThreadPopoutFocused,
+  threadPopoutsSupported,
+} from "../threadPopoutStore";
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
@@ -454,6 +459,7 @@ interface SidebarThreadPartitionInput {
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly renamingRow: SidebarRenamingRow | null;
+  readonly routeThreadKey: string | null;
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
@@ -548,6 +554,7 @@ function useSidebarThreads(input: {
   readonly renamingRow: SidebarRenamingRow | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly routeThreadKey: string | null;
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   // Set in boring mode: the project groups to fold active threads into, in order.
@@ -564,6 +571,7 @@ function useSidebarThreads(input: {
     renamingRow,
     threads,
     delegatedUnderParent,
+    routeThreadKey,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
@@ -618,6 +626,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     renamingRow,
+    routeThreadKey,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
     clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
@@ -766,11 +775,17 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     optimisticDrop,
     renamingRow,
+    routeThreadKey,
     workingShelfEnabled,
     sortActiveBySend,
   } = input;
   const preciseNow = new Date().toISOString();
-  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
+  const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null, (thread) => {
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    return isThreadPoppedOut(threadRef)
+      ? isThreadPopoutFocused(threadRef)
+      : document.hasFocus() && routeThreadKey === scopedThreadKey(threadRef);
+  });
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
     threads,
@@ -1537,6 +1552,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       renamingThreadKey === null ? null : { key: renamingThreadKey, section: renamingSection },
     threads: listedThreads,
     delegatedUnderParent,
+    routeThreadKey,
     routeRowThreadKey,
     departingThreadKey,
     folderGroups: boringSidebarEnabled
