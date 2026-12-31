@@ -42,58 +42,37 @@ export function isSnoozedForNotification(
   return effectiveSnoozed(thread, { now: new Date(completedAt).toISOString() });
 }
 
-const RELEASED_KINDS = ["answer", "completion"] as const;
-type ReleasedKind = (typeof RELEASED_KINDS)[number];
-
-interface PendingRelease {
-  readonly at: number;
-  readonly timer: ReturnType<typeof setTimeout> | undefined;
-}
-
 export function createThreadNotificationGate<Key>(
   notify: (key: Key, kind: ThreadNotificationKind) => void,
 ) {
-  // The newest answer and completion already notified, or deliberately skipped.
-  const handled = { answer: new Map<Key, number>(), completion: new Map<Key, number>() };
+  // The newest completion already notified, or deliberately skipped.
+  const handled = new Map<Key, number>();
+  const answered = new Map<Key, number>();
   // Notifications waiting out the grace, by the time they report; no timer while paused.
-  const releases = {
-    answer: new Map<Key, PendingRelease>(),
-    completion: new Map<Key, PendingRelease>(),
-  };
-  const release = (kind: ReleasedKind, key: Key, at: number) => {
+  const releases = new Map<
+    Key,
+    { readonly at: number; readonly timer: ReturnType<typeof setTimeout> | undefined }
+  >();
+  const release = (key: Key, at: number) => {
     const timer = setTimeout(() => {
-      releases[kind].delete(key);
-      handled[kind].set(key, at);
-      notify(key, kind);
+      releases.delete(key);
+      handled.set(key, at);
+      notify(key, "completion");
     }, RELEASED_COMPLETION_GRACE_MS);
-    releases[kind].set(key, { at, timer });
+    releases.set(key, { at, timer });
   };
-  const isHandled = (kind: ReleasedKind, key: Key, at: number) =>
-    at <= (handled[kind].get(key) ?? -Infinity);
-  const skip = (kind: ReleasedKind, key: Key, at: number | null) => {
-    if (at !== null && !isHandled(kind, key, at)) handled[kind].set(key, at);
+  const skip = (key: Key, at: number | null) => {
+    if (at !== null && at > (handled.get(key) ?? -Infinity)) handled.set(key, at);
   };
-  const cancel = (kind: ReleasedKind, key: Key) => {
-    clearTimeout(releases[kind].get(key)?.timer);
-    releases[kind].delete(key);
+  const cancel = (key: Key) => {
+    clearTimeout(releases.get(key)?.timer);
+    releases.delete(key);
   };
-  /** Whether the release still waits for the same time, restarting a paused one. */
-  const keepRelease = (kind: ReleasedKind, key: Key, at: number | null) => {
-    const pending = releases[kind].get(key);
-    if (pending === undefined || pending.at !== at) return false;
-    if (pending.timer === undefined) release(kind, key, pending.at);
-    return true;
-  };
-  // An answer waits, as its thread can still come to rest and notify as completed instead.
-  // Later runs neither cancel nor repeat it.
   const observeAnswer = (key: Key, next: ThreadNotificationObservation, silenced: boolean) => {
     const at = next.answeredAt;
-    const skipped = silenced || next.answerSeen;
-    if (!skipped && keepRelease("answer", key, at)) return;
-    cancel("answer", key);
-    if (skipped) skip("answer", key, at);
-    if (at === null || isHandled("answer", key, at) || isHandled("completion", key, at)) return;
-    release("answer", key, at);
+    if (at === null || at <= Math.max(answered.get(key) ?? 0, handled.get(key) ?? 0)) return;
+    answered.set(key, at);
+    if (!silenced && !next.answerSeen) notify(key, "answer");
   };
   // Attention keys with a request id seen since the thread last stopped needing attention.
   const attended = new Map<Key, Set<string>>();
@@ -122,11 +101,15 @@ export function createThreadNotificationGate<Key>(
     ): void {
       observeAnswer(key, next, !prior || options.archived || options.snoozed);
       // The grace survives updates that keep the completion; anything else cancels it.
+      const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
-      if (!silenced && keepRelease("completion", key, next.completedAt)) return;
-      cancel("completion", key);
+      if (pending?.at === next.completedAt && !silenced) {
+        if (pending.timer === undefined) release(key, pending.at);
+        return;
+      }
+      cancel(key);
       // The first sighting, archived or snoozed threads, and stopped or silent runs never notify completion.
-      if (!prior || silenced) skip("completion", key, next.completedAt);
+      if (!prior || silenced) skip(key, next.completedAt);
       const fresh = attend(key, prior, next);
       if (!prior || options.archived) return;
       if (fresh) {
@@ -134,37 +117,33 @@ export function createThreadNotificationGate<Key>(
         return;
       }
       const at = next.completedAt;
-      if (!next.settled || at === null || isHandled("completion", key, at)) return;
+      if (!next.settled || at === null || at <= (handled.get(key) ?? -Infinity)) return;
       // The end of background work can start a run of its own.
       if (next.backgroundWake || prior.heldCompletedAt === at) {
-        release("completion", key, at);
+        release(key, at);
         return;
       }
-      handled.completion.set(key, at);
+      handled.set(key, at);
       notify(key, "completion");
     },
     /** Stops grace timers while the snapshot is stale; the next observation restarts or drops them. */
     pause(): void {
-      for (const pending of Object.values(releases)) {
-        for (const [key, { at, timer }] of pending) {
-          clearTimeout(timer);
-          pending.set(key, { at, timer: undefined });
-        }
+      for (const [key, { at, timer }] of releases) {
+        clearTimeout(timer);
+        releases.set(key, { at, timer: undefined });
       }
     },
     /** Forgets threads that left the snapshot. */
     retain(keys: ReadonlySet<Key>): void {
-      for (const kind of RELEASED_KINDS) {
-        for (const key of handled[kind].keys()) if (!keys.has(key)) handled[kind].delete(key);
-        for (const key of releases[kind].keys()) if (!keys.has(key)) cancel(kind, key);
-      }
+      for (const key of handled.keys()) if (!keys.has(key)) handled.delete(key);
+      for (const key of answered.keys()) if (!keys.has(key)) answered.delete(key);
+      for (const key of releases.keys()) if (!keys.has(key)) cancel(key);
       for (const key of attended.keys()) if (!keys.has(key)) attended.delete(key);
     },
     clear(): void {
-      for (const kind of RELEASED_KINDS) {
-        for (const key of releases[kind].keys()) cancel(kind, key);
-        handled[kind].clear();
-      }
+      for (const key of releases.keys()) cancel(key);
+      handled.clear();
+      answered.clear();
       attended.clear();
     },
   };

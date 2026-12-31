@@ -156,6 +156,12 @@ export function startThreadNotifications(
     if (active.threadId === thread.id) return true;
     return thread.lineage.sideChat === true && activePanelThreadId() === thread.id;
   };
+  const isInView = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const threadRef = { environmentId, threadId: thread.id };
+    return isThreadPoppedOut(threadRef)
+      ? isThreadPopoutFocused(threadRef)
+      : document.hasFocus() && isOnScreen(environmentId, thread);
+  };
   const visitedAtMs = (thread: EnvironmentThreadShell) =>
     thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
   const forgetNotification = (tag: string, notification: Notification) => {
@@ -487,7 +493,7 @@ export function startThreadNotifications(
         completedAt: settled ? completedAt : null,
         heldCompletedAt: status === "waiting" ? completedAt : null,
         answeredAt: working ? (rawThread.answeredAt?.epochMilliseconds ?? null) : null,
-        answerSeen: !hasUnseenAnswer(thread),
+        answerSeen: !hasUnseenAnswer(thread) || isInView(environmentId, thread),
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };
       next.set(thread.id, state);
