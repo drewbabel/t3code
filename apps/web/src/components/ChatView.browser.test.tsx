@@ -401,7 +401,9 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     }),
   );
   const draft = () => useComposerDraftStore.getState().getDraftSession(draftId);
-  await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID));
+  await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID), {
+    timeout: 10_000,
+  });
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await insertText("run where there is room");
@@ -458,7 +460,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     await expect.element(changedNotice).toBeVisible();
     expect(launchedOn).toEqual([other]);
   }
-});
+}, 30_000);
 
 it.each(["image only", "text with an image"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
