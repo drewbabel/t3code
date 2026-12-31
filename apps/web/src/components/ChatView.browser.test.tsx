@@ -335,50 +335,55 @@ it("reports a first send that stopped because the user left, and keeps the draft
   await expect.element(page.getByText("Message not sent")).not.toBeInTheDocument();
 });
 
-it("a waiting send follows Auto balance to another machine, but not a project switch", async () => {
+async function openAutoBalancedDraft(name: string) {
+  await using stack = new AsyncDisposableStack();
   const other = EnvironmentId.make("environment-render-other");
-  using _environment = installFakeEnvironment([], {
-    extraProjects: [{ id: ProjectId.make("project-docs"), title: "docs" }],
-    repositoryIdentity: {
-      canonicalKey: "github.com/render/render",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "https://github.com/render/render",
+  stack.use(
+    installFakeEnvironment([], {
+      extraProjects: [{ id: ProjectId.make("project-docs"), title: "docs" }],
+      repositoryIdentity: {
+        canonicalKey: "github.com/render/render",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://github.com/render/render",
+        },
       },
-    },
-  });
-  let busy = other;
-  let reading: Promise<unknown> = Promise.resolve();
-  using _resources = answerRpc(WS_METHODS.serverGetHostResources, (_input, environmentId) =>
-    Effect.promise(() => reading).pipe(
-      Effect.as({
-        sampledAt: 0,
-        cpuUtilization: environmentId === busy ? 0.9 : 0.1,
-        cpuCount: 8,
-        availableMemoryBytes: 8_000,
-        totalMemoryBytes: 16_000,
-      }),
+    }),
+  );
+  const host = { busy: other, reading: Promise.resolve() };
+  stack.use(
+    answerRpc(WS_METHODS.serverGetHostResources, (_input, environmentId) =>
+      Effect.promise(() => host.reading).pipe(
+        Effect.as({
+          sampledAt: 0,
+          cpuUtilization: environmentId === host.busy ? 0.9 : 0.1,
+          cpuCount: 8,
+          availableMemoryBytes: 8_000,
+          totalMemoryBytes: 16_000,
+        }),
+      ),
     ),
   );
   const launchedOn: EnvironmentId[] = [];
-  using _launch = answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (_input, environmentId) => {
-    launchedOn.push(environmentId);
-    return Effect.never;
-  });
-  const draftId = DraftId.make("draft-auto-moves");
+  stack.use(
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, (_input, environmentId) => {
+      launchedOn.push(environmentId);
+      return Effect.never;
+    }),
+  );
+  const draftId = DraftId.make(`draft-${name}`);
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-      threadId: ThreadId.make("thread-auto-moves"),
+      threadId: ThreadId.make(`thread-${name}`),
       envMode: "local",
       workspaceExplicit: true,
     });
-  await using cleanup = new AsyncDisposableStack();
-  cleanup.defer(async () => {
+  stack.defer(async () => {
     await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
   });
-  await using app = await openApp(`/draft/${draftId}`);
+  const app = stack.use(await openApp(`/draft/${draftId}`));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -404,27 +409,49 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
   await vi.waitFor(() => expect(draft()?.loadBalancedEnvironmentId).toBe(ENVIRONMENT_ID), {
     timeout: 10_000,
   });
-  const editor = page.getByTestId("composer-editor");
+  return {
+    setup: stack.move(),
+    app,
+    draftId,
+    other,
+    host,
+    launchedOn,
+    editor: page.getByTestId("composer-editor"),
+  };
+}
+
+it("a waiting send follows Auto balance to another machine", async () => {
+  const { setup, other, host, launchedOn, editor } = await openAutoBalancedDraft("auto-moves");
+  await using _setup = setup;
   await userEvent.click(editor);
   await insertText("run where there is room");
-  busy = ENVIRONMENT_ID;
+  host.busy = ENVIRONMENT_ID;
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(launchedOn).toEqual([other]));
   expect(page.getByText("Message not sent").query()).toBeNull();
+});
 
-  using _files = answerRpc(WS_METHODS.projectsReadFile, () =>
-    Effect.succeed({
-      relativePath: "t3.json",
-      contents: "",
-      byteLength: 0,
-      truncated: false,
-      exists: false,
-    }),
-  );
-  const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
-  const store = useComposerDraftStore.getState();
-  const changedNotice = page.getByText(/^Draft changed while preparing this message/);
-  for (const wait of ["pick", "base"] as const) {
+it.each(["pick", "base"] as const)(
+  "a waiting send does not follow a project switch (%s)",
+  async (wait) => {
+    const { setup, app, draftId, other, host, launchedOn, editor } = await openAutoBalancedDraft(
+      `before-project-switch-${wait}`,
+    );
+    await using _setup = setup;
+    host.busy = ENVIRONMENT_ID;
+    using _files = answerRpc(WS_METHODS.projectsReadFile, () =>
+      Effect.succeed({
+        relativePath: "t3.json",
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+    );
+    const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+    const store = useComposerDraftStore.getState();
+    const changedNotice = page.getByText(/^Draft changed while preparing this message/);
+    store.setPrompt(draftId, "run where there is room");
     const switched = DraftId.make(`draft-project-switch-${wait}`);
     const loaded = Promise.withResolvers<void>();
     store.setProjectDraftThreadId(projectRef, switched, {
@@ -444,7 +471,7 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
       Effect.promise(() => loaded.promise).pipe(Effect.as({ refs: [] })),
     );
     using _refs = answerRpc(WS_METHODS.vcsListRefs, listRefs);
-    if (wait === "pick") reading = loaded.promise;
+    if (wait === "pick") host.reading = loaded.promise;
     await app.router.navigate({ to: "/draft/$draftId", params: { draftId: switched } });
     await expect.element(editor).toHaveTextContent("");
     await userEvent.click(editor);
@@ -458,9 +485,9 @@ it("a waiting send follows Auto balance to another machine, but not a project sw
     loaded.resolve();
     // The message was meant for the first project, so nothing may start in the picked one.
     await expect.element(changedNotice).toBeVisible();
-    expect(launchedOn).toEqual([other]);
-  }
-}, 30_000);
+    expect(launchedOn).toEqual([]);
+  },
+);
 
 it.each(["image only", "text with an image"] as const)(
   "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
