@@ -1343,8 +1343,8 @@ export function resolveThreadStatusPill(input: {
   if (status === "answered") {
     return {
       label: msg("Answered"),
-      colorClass: "text-emerald-600 dark:text-emerald-300/90",
-      dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
+      colorClass: "text-pink-600 dark:text-pink-400",
+      dotClass: "bg-pink-500 dark:bg-pink-400",
       pulse: false,
     };
   }
