@@ -174,6 +174,7 @@ function resetComposerDraftStore() {
     stickyModelSelectionByProvider: {},
     stickyOptionsByModelByProvider: {},
     stickyActiveProvider: null,
+    pickedInstanceIds: [],
   });
 }
 
@@ -1995,6 +1996,29 @@ describe("composerDraftStore sticky composer settings", () => {
 
     store.applyStickyState(threadRef, [ProviderInstanceId.make("claudeAgent")]);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.activeProvider).toBeNull();
+  });
+
+  it("orders accounts by their last pick, which changing effort is not", () => {
+    const store = useComposerDraftStore.getState();
+    const [first, second] = [ProviderInstanceId.make("first"), ProviderInstanceId.make("second")];
+    const pick = (instanceId: ProviderInstanceId) =>
+      store.setStickyModelSelection({ instanceId, model: "claude-opus-4-6" });
+    const picked = () => useComposerDraftStore.getState().pickedInstanceIds;
+
+    pick(first);
+    pick(second);
+    expect(picked()).toEqual([second, first]);
+    pick(first);
+    expect(picked()).toEqual([first, second]);
+
+    store.setProviderModelOptions(
+      scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("thread-effort")),
+      CLAUDE_AGENT_DRIVER,
+      [{ id: "effort", value: "max" }],
+      { instanceId: second, model: "claude-opus-4-6", persistSticky: true },
+    );
+    expect(useComposerDraftStore.getState().stickyActiveProvider).toBe(second);
+    expect(picked()).toEqual([first, second]);
   });
 });
 

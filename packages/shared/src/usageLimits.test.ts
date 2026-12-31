@@ -5,6 +5,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "vite-plus/test";
 
+import { defaultOnPickedAccount } from "./listedModels.ts";
 import {
   type LimitAccount,
   collectExternalUsageLinks,
@@ -240,6 +241,73 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("default model on the picked account", () => {
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const [first, second, other] = ["first", "second", "other"].map((id) =>
+    ProviderInstanceId.make(id),
+  ) as [ProviderInstanceId, ProviderInstanceId, ProviderInstanceId];
+  const model = { slug: "opus", name: "Opus", isCustom: false, capabilities: null };
+  const saved = {
+    instanceId: first,
+    model: "opus",
+    options: [{ id: "effort", value: "high" }],
+  };
+  const account = (instanceId: ProviderInstanceId, overrides: Partial<ServerProvider> = {}) =>
+    provider({ instanceId, driver, models: [model], ...overrides });
+  const resolve = (
+    picked: ReadonlyArray<ProviderInstanceId>,
+    overrides: Partial<ServerProvider> = {},
+    settings: Partial<typeof DEFAULT_SERVER_SETTINGS> = {},
+  ) =>
+    defaultOnPickedAccount(
+      {
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: {
+            [first]: { driver, enabled: true },
+            [second]: { driver, enabled: true },
+            [other]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+          },
+          ...settings,
+        },
+        providers: [
+          account(first),
+          account(second, overrides),
+          account(other, { driver: ProviderDriverKind.make("codex") }),
+        ],
+      },
+      null,
+      saved,
+      picked,
+    );
+
+  it("keeps the saved model and options on the last account picked for its provider", () => {
+    expect(resolve([second, first])).toEqual({ ...saved, instanceId: second });
+    expect(resolve([other, second, first])).toEqual({ ...saved, instanceId: second });
+    expect(resolve([first, second])).toEqual(saved);
+    expect(resolve([other])).toEqual(saved);
+    expect(resolve([])).toEqual(saved);
+  });
+
+  it.each([
+    ["turned off", {}, { providerInstances: { [second]: { driver, enabled: false } } }],
+    ["signed out", { auth: { status: "unauthenticated" as const } }, {}],
+    ["without the model", { models: [] }, {}],
+    [
+      "with the model hidden",
+      {},
+      { providerModelPreferences: { [second]: { hiddenModels: ["opus"], modelOrder: [] } } },
+    ],
+    [
+      "with its chats hidden",
+      {},
+      { providerInstances: { [second]: { driver, enabled: true, showChats: false } } },
+    ],
+  ])("skips a picked account %s", (_name, overrides, settings) => {
+    expect(resolve([second], overrides, settings)).toEqual(saved);
+  });
 });
 
 describe("pace", () => {
