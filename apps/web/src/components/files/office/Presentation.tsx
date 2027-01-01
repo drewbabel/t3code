@@ -140,6 +140,7 @@ export default function Presentation(props: {
           paint={opened.paint}
           kind="slide"
           scrollRef={scroll}
+          currentPage={page}
           onPageChange={setPage}
           onError={onError}
           overlay={(index) => (

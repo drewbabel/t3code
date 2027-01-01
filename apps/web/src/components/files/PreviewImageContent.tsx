@@ -1,5 +1,5 @@
 import { useMessages, useGT } from "gt-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -9,8 +9,11 @@ import { cancelDetachedImage } from "../media/cancelDetachedImage";
 import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText } from "./previewFailureMessages";
+import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const MIN_ZOOM = 0.05;
+
+const savedViews = createPositionMemory<{ zoom: number | null; left: number; top: number }>();
 
 export default function PreviewImageContent(props: {
   readonly src: string;
@@ -29,7 +32,9 @@ export default function PreviewImageContent(props: {
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0, src: props.src });
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
-  const [zoom, setZoom] = useState<number | null>(null);
+  const positionKey = useContext(PreviewPositionKey);
+  const [saved] = useState(() => savedViews.get(positionKey));
+  const [zoom, setZoom] = useState<number | null>(saved?.zoom ?? null);
   const ref = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the image viewport before paint and observe resizes to keep fit-to-view scaling accurate.
   useLayoutEffect(() => {
@@ -57,6 +62,18 @@ export default function PreviewImageContent(props: {
         )
       : 1;
   const scale = zoom ?? fit;
+  const loaded = natural.width > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll
+  useLayoutEffect(() => {
+    if (loaded && saved) ref.current?.scrollTo(saved);
+  }, [loaded, saved]);
+  const saveView = useEffectEvent(() => {
+    const node = ref.current;
+    if (node && loaded)
+      savedViews.set(positionKey, { zoom, left: node.scrollLeft, top: node.scrollTop });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll
+  useLayoutEffect(() => () => saveView(), []);
   // Several pinch events can land before a render, so each one scales the pending zoom.
   const changeZoom = (factor: number) =>
     setZoom((current) => {

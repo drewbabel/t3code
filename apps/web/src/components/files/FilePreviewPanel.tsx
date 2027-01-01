@@ -246,6 +246,7 @@ function WorkspaceImagePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly refreshRevision: number;
 }) {
+  const positionKey = useContext(PreviewPositionKey);
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
   const media = workspaceAssetResource({
@@ -294,7 +295,9 @@ function WorkspaceImagePreview(props: {
   return assetUrl._tag === "Success" && imageUrl !== null ? (
     <MediaActions source={actionsSource}>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} isLocalFile={isLocalFile} />
+        <PreviewPositionKey value={`${positionKey}:${revision}`}>
+          <PreviewImage key={imageUrl} src={imageUrl} name={props.alt} isLocalFile={isLocalFile} />
+        </PreviewPositionKey>
       </div>
     </MediaActions>
   ) : (
@@ -667,18 +670,28 @@ function WorkspaceDocumentPreview(props: {
   if (revisioned && revision === undefined && assetUrl._tag === "Loading") {
     return <FileSurfaceLoading />;
   }
+  // Kept tabs stay mounted
+  const positionKey = previewPositionKey(
+    props.environmentId,
+    props.threadRef.threadId,
+    props.workspaceRoot,
+    props.absolutePath,
+  );
+  const isNotebook = officePreviewKind({ name: props.name }) === "ipynb";
   return (
-    <AttachmentFilePreview
-      key={`${revision}:${props.refreshRevision}`}
-      name={props.name}
-      mimeType="application/octet-stream"
-      sizeBytes={0}
-      asset={{ environmentId: props.environmentId, resource }}
-      origin={gt({ context: "label for a file opened from the workspace" })`File`}
-      sourceOnly={props.sourceOnly}
-      actionsTarget={props.actionsTarget}
-      hideSave={props.hideSave}
-    />
+    <PreviewPositionKey value={isNotebook ? positionKey : `${positionKey}:${revision}`}>
+      <AttachmentFilePreview
+        key={`${revision}:${props.refreshRevision}`}
+        name={props.name}
+        mimeType="application/octet-stream"
+        sizeBytes={0}
+        asset={{ environmentId: props.environmentId, resource }}
+        origin={gt({ context: "label for a file opened from the workspace" })`File`}
+        sourceOnly={props.sourceOnly}
+        actionsTarget={props.actionsTarget}
+        hideSave={props.hideSave}
+      />
+    </PreviewPositionKey>
   );
 }
 
@@ -1588,10 +1601,11 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
     props.attachment === undefined
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
       : props.relativePath;
+  const positionPath = props.attachment ? `attachment:${props.attachment.id}` : relativePath;
   const positionKey =
-    props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
-      : null;
+    positionPath === null
+      ? null
+      : previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, positionPath);
   return (
     <PreviewPositionKey value={positionKey}>
       <FilePreviewPanelContent {...props} />
