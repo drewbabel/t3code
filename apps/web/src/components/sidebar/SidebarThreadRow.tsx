@@ -764,7 +764,7 @@ export function resolveThreadStatusPresentation(
               context: "thread status: the agent replied and its background work goes on",
             })`Answered`,
             icon: "done" as const,
-            className: "text-pink-600 dark:text-pink-400",
+            className: "text-foreground",
           }
         : input.status === "approval"
           ? {

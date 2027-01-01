@@ -256,8 +256,8 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
   answered: {
     label: msg({ context: "thread status, replied while its agents still work" })`Answered`,
     icon: "checkmark.circle.fill",
-    className: "text-adaptive-pink-600-400",
-    iconTintClassName: "accent-adaptive-pink-600-400",
+    className: "text-foreground",
+    iconTintClassName: "accent-foreground",
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
