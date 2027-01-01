@@ -587,6 +587,10 @@ export function resolveT3McpToolDefinition(
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;
   }
+  // A mark without a message sent the user nothing.
+  if (name === "send_to_user" && fields?.answered === true && fields.message === undefined) {
+    return T3_MCP_TOOLS.t3_thread_update!;
+  }
   if (name === "t3_mcp_server_update" && fields?.server === null) return MCP_SERVER_REMOVE;
   if (
     name === "t3_thread_configure" &&

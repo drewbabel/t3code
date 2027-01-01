@@ -1038,6 +1038,8 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
   /** The run ended on tool calls the provider blocked without asking the user. */
   permissionDenied: Schema.optional(Schema.Literal(true)),
+  /** When the agent marked this run's reply as the answer the user asked for. */
+  answeredAt: Schema.optional(IsoDateTime),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -2888,9 +2890,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** The latest run ended on tool calls the provider blocked itself. Absent from older servers. */
   latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   /**
-   * When the newest run that answered a message the user typed completed, while other work goes on.
-   * Runs that agents, schedules or restarts start leave it alone, unless one resumes a cut reply.
-   * Absent from older servers.
+   * When the newest run whose agent marked its reply as the user's answer completed, while other
+   * work goes on. A message the user sends after the mark clears it. Absent from older servers.
    */
   answeredAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activeRunId: Schema.NullOr(RunId),

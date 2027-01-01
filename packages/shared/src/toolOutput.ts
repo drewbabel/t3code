@@ -322,6 +322,18 @@ export function sentMessageFromToolItem(item: {
   return output?.isError ? undefined : output?.sentMessage;
 }
 
+/** Whether this `send_to_user` call marks its turn's reply as the user's answer. */
+export function isAnswerMark(item: {
+  readonly toolName: string | null | undefined;
+  readonly input?: unknown;
+}): boolean {
+  return (
+    Predicate.isObject(item.input) &&
+    item.input.answered === true &&
+    resolveT3McpToolId(item.toolName) === SEND_TO_USER_TOOL_NAME
+  );
+}
+
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;

@@ -1,5 +1,6 @@
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isAnswerMark } from "@t3tools/shared/toolOutput";
 import {
   CommandId,
   type EventId,
@@ -913,6 +914,7 @@ export const layer: Layer.Layer<
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly terminal: ProviderTerminalEvent;
         readonly completedAt?: DateTime.Utc;
+        readonly answeredAt?: string | undefined;
         readonly failureItemPersisted: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
         readonly writeIfRunCurrent?: {
@@ -1030,6 +1032,9 @@ export const layer: Layer.Layer<
           completedAt,
           ...(input.terminal.status === "completed" && input.terminal.permissionDenied === true
             ? { permissionDenied: true as const }
+            : {}),
+          ...(input.terminal.status === "completed" && input.answeredAt !== undefined
+            ? { answeredAt: input.answeredAt }
             : {}),
         };
         const finalizedRootNode: OrchestrationV2ExecutionNode = {
@@ -1526,6 +1531,8 @@ export const layer: Layer.Layer<
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
         const openRootToolCalls = new Set<TurnItemId>();
+        // When the agent last marked this turn's reply as the user's answer.
+        let answeredAt: string | undefined;
         // The last stored root snapshot still reports background work, by flag or task roster.
         let rootSnapshotPendingWork = false;
         // Owned child threads whose last snapshot reported pending work, such as a queued native
@@ -1642,6 +1649,7 @@ export const layer: Layer.Layer<
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
                 completedAt,
+                answeredAt,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
               });
@@ -1879,6 +1887,15 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn_item.updated") {
             const belongsToRootRun = event.turnItem.runId === input.run.id;
+            if (
+              belongsToRootRun &&
+              event.turnItem.threadId === input.run.threadId &&
+              event.turnItem.type === "dynamic_tool" &&
+              event.turnItem.status === "completed" &&
+              isAnswerMark(event.turnItem)
+            ) {
+              answeredAt = DateTime.formatIso(event.turnItem.updatedAt);
+            }
             const belongsToOwnedChildThread =
               event.turnItem.threadId !== input.run.threadId &&
               routing.ownedThreadIds.has(event.turnItem.threadId);

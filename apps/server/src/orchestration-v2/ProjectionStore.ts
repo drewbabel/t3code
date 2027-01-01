@@ -2751,7 +2751,7 @@ export function threadShellFromProjection(
     latestRunPermissionDenied:
       latestRun?.status === "completed" && latestRun.permissionDenied === true,
     answeredAt: answeredAtForShell({
-      answer: answerRunForShell(userAuthoredMessages, projection),
+      answer: answerRunForShell(projection.runs, latestUserAuthoredMessageAt),
       latestRunId: latestRun?.id ?? null,
       pendingBackgroundTasks,
     }),
@@ -2889,66 +2889,28 @@ function isBackgroundWakeRunForShell(
 }
 
 /**
- * How many of the user's newest messages can hold the answer, and how many runs after a limited
- * one can resume it, so a long thread costs no more.
- */
-const ANSWER_MESSAGE_WINDOW = 32;
-
-/** Whether `run` resumes `cut`, which a restart or a usage limit ended before it could answer. */
-function resumesCutRun(run: OrchestrationV2Run, cut: OrchestrationV2Run): boolean {
-  const later = run.ordinal - cut.ordinal;
-  // A restart also starts a run after a completed one, to report the work it stopped.
-  return run.restartContinuationOfRunId !== undefined
-    ? later > 0 && (cut.status === "cancelled" || cut.status === "failed")
-    : later > 0 && later <= ANSWER_MESSAGE_WINDOW && cut.status === "failed";
-}
-
-/**
- * The newest completed run that took a message typed in a client, steered ones included, or that
- * resumed such a run. A typed message that still waits or runs replaces it; one that was
- * cancelled, stopped or failed does not.
+ * The newest completed run whose agent marked its reply as the user's answer, unless the user
+ * has sent a message since the mark.
  */
 function answerRunForShell(
-  userAuthoredMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  latestUserAuthoredMessageAt: DateTime.Utc | null,
 ): { readonly id: RunId; readonly completedAt: DateTime.Utc } | null {
-  const typedRunIds = new Set(
-    userAuthoredMessages
-      .slice(0, ANSWER_MESSAGE_WINDOW)
-      // A message synced from a provider's own sessions comes from the server and was read there.
-      .filter((message) => message.creationSource === "web" || message.creationSource === "mobile")
-      .map((message) => message.runId),
+  if (latestUserAuthoredMessageAt === null) return null;
+  const since = DateTime.formatIso(latestUserAuthoredMessageAt);
+  const run = runs.reduce<OrchestrationV2Run | null>(
+    (newest, candidate) =>
+      candidate.status === "completed" &&
+      candidate.answeredAt !== undefined &&
+      candidate.answeredAt > since &&
+      (newest === null || runRanAfter(candidate, newest))
+        ? candidate
+        : newest,
+    null,
   );
-  const replies = new Map<RunId | undefined, OrchestrationV2Run>();
-  for (const run of projection.runs) {
-    const cut = replies.get(run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId);
-    if (typedRunIds.has(run.id) || (cut !== undefined && resumesCutRun(run, cut))) {
-      replies.set(run.id, run);
-    }
-  }
-  const run = projection.runs
-    .filter(
-      (candidate) =>
-        replies.has(candidate.id) &&
-        (isActivityRunForShell(candidate) ||
-          (candidate.status === "queued" && candidate.queueHeld !== true) ||
-          (candidate.status === "completed" &&
-            candidate.permissionDenied !== true &&
-            !projection.turnItems.some(
-              (item) =>
-                item.runId === candidate.id &&
-                item.type === "run_interrupt_request" &&
-                item.status !== "cancelled",
-            ))),
-    )
-    .reduce<OrchestrationV2Run | null>(
-      (newest, candidate) =>
-        newest === null || runRanAfter(candidate, newest) ? candidate : newest,
-      null,
-    );
-  return run?.status === "completed" && run.completedAt !== null
-    ? { id: run.id, completedAt: run.completedAt }
-    : null;
+  return run === null || run.completedAt === null
+    ? null
+    : { id: run.id, completedAt: run.completedAt };
 }
 
 /** With no later run and nothing in the background, the latest run's completion is the answer. */
@@ -13514,12 +13476,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
-    const latestUserMessage = (
-      authored: boolean,
-      columns = sql`message.updated_at`,
-      limit = 1,
-    ) => sql`(
-      SELECT ${columns}
+    const latestUserMessage = (authored: boolean) => sql`(
+      SELECT message.updated_at
       FROM orchestration_v2_projection_messages message
       WHERE message.thread_id = t.thread_id
         AND message.role = 'user'
@@ -13532,92 +13490,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
         AND NOT ${isIdleCompactionMessage("message")}
       ORDER BY message.updated_at DESC, message.message_id DESC
-      LIMIT ${sql.literal(String(limit))}
+      LIMIT 1
     )`;
     const latestUserMessageAt = latestUserMessage(false);
     const latestUserAuthoredMessageAt = latestUserMessage(true);
-    // Mirrors answerRunForShell with the join on a completed run below.
-    const answerAmong = (replies: Statement.Fragment) => sql`(
-      SELECT candidate.run_id
-      FROM (${replies}) reply
-      CROSS JOIN orchestration_v2_projection_runs candidate ON candidate.run_id = reply.run_id
-      WHERE candidate.status IN ('preparing', 'starting', 'running', 'waiting')
-        OR (
-          candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS NOT 1
-        )
-        OR (
-          candidate.status = 'completed'
-          AND NOT ${permissionDeniedShellRun("candidate")}
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
-              INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
-            WHERE stop_request.thread_id = t.thread_id
-              AND stop_request.run_id = candidate.run_id
-              AND stop_request.type = 'run_interrupt_request'
-              AND stop_request.status <> 'cancelled'
-          )
-        )
-      ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
-        candidate.ordinal DESC, candidate.run_id DESC
+    // Mirrors answerRunForShell. A run completes after its mark, so the index reads only the runs
+    // that completed since the user's message.
+    const answerShellRunId = sql`(
+      SELECT run.run_id
+      FROM (SELECT ${latestUserAuthoredMessageAt} AS at) asked
+      CROSS JOIN orchestration_v2_projection_runs run
+        INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+      WHERE run.thread_id = t.thread_id
+        AND (run.completed_at IS NULL) = 0
+        AND run.completed_at > asked.at
+        AND run.status <> 'queued'
+        AND NOT (run.status = 'cancelled' AND json_extract(run.payload_json, '$.startedAt') IS NULL)
+        AND run.status = 'completed'
+        AND CASE WHEN json_valid(run.payload_json)
+          THEN json_extract(run.payload_json, '$.answeredAt') > asked.at END
+      ORDER BY run.completed_at DESC, run.ordinal DESC, run.run_id DESC
       LIMIT 1
     )`;
-    const typedMessages = sql`${latestUserMessage(
-      true,
-      sql`message.run_id, json_extract(message.payload_json, '$.creationSource') AS source`,
-      ANSWER_MESSAGE_WINDOW,
-    )} typed`;
-    // The unary + lets SQLite seek the index, as in runIdsMatch.
-    const typedAndResumedRuns = sql`
-      WITH RECURSIVE reply(run_id, ordinal, status) AS (
-        SELECT run.run_id, run.ordinal, run.status
-        FROM ${typedMessages}
-        CROSS JOIN orchestration_v2_projection_runs run ON run.run_id = typed.run_id
-        WHERE typed.source IN ('web', 'mobile')
-        UNION ALL
-        SELECT run.run_id, run.ordinal, run.status
-        FROM reply cut
-        CROSS JOIN orchestration_v2_projection_runs run
-          INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
-        WHERE cut.status IN ('cancelled', 'failed')
-          AND run.thread_id = t.thread_id
-          AND json_valid(run.payload_json)
-          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') = +cut.run_id
-          AND run.ordinal > cut.ordinal
-        UNION ALL
-        SELECT run.run_id, run.ordinal, run.status
-        FROM reply cut
-        CROSS JOIN orchestration_v2_projection_runs run
-          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-        WHERE cut.status = 'failed'
-          AND run.thread_id = t.thread_id
-          AND run.ordinal BETWEEN cut.ordinal + 1
-            AND cut.ordinal + ${sql.literal(String(ANSWER_MESSAGE_WINDOW))}
-          AND json_valid(run.payload_json)
-          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
-          AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') = cut.run_id
-      )
-      SELECT run_id FROM reply
-    `;
-    // Imported threads without a run skip their messages, and threads where nothing was resumed
-    // skip the search for it.
-    const answerShellRunId = sql`CASE
-      WHEN presented.run_id IS NULL THEN NULL
-      WHEN EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs run
-          INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-        WHERE run.thread_id = t.thread_id AND run.status = 'failed'
-      ) OR EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs run
-          INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
-        WHERE run.thread_id = t.thread_id
-          AND json_valid(run.payload_json)
-          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NOT NULL
-      ) THEN ${answerAmong(typedAndResumedRuns)}
-      ELSE ${answerAmong(
-        sql`SELECT typed.run_id FROM ${typedMessages} WHERE typed.source IN ('web', 'mobile')`,
-      )}
-    END`;
     const linkReplyAt = sql`CASE WHEN EXISTS (
       SELECT 1 FROM orchestration_v2_projection_turn_items link
         INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -13806,7 +13700,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND blocked.status = 'failed'
             LEFT JOIN orchestration_v2_projection_runs answer
               ON answer.run_id = ${awarenessOnly ? sql`NULL` : answerShellRunId}
-              AND answer.status = 'completed'
             WHERE t.deleted_at IS NULL${
               listedOnly
                 ? sql` AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'

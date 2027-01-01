@@ -14,13 +14,21 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   description:
     "Show the user a Markdown message in this thread, exactly as written, before your turn ends. Use it for content the user must read in full mid-turn, such as a draft, a code block, or what a question you are about to ask refers to. Don't repeat it in your reply.",
   parameters: Schema.Struct({
-    message: Schema.String.check(
-      Schema.isMinLength(1),
-      Schema.isMaxLength(SEND_TO_USER_MAX_LENGTH),
-    ).annotate({ description: "Markdown, shown verbatim." }),
+    message: Schema.optional(
+      Schema.String.check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(SEND_TO_USER_MAX_LENGTH),
+      ).annotate({ description: "Markdown, shown verbatim." }),
+    ),
+    answered: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "true: this turn's reply gives the answer or result the user asked for while other work goes on. Needs no `message`.",
+      }),
+    ),
   }),
   success: Schema.Struct({
-    sentMessage: Schema.String,
+    sentMessage: Schema.optional(Schema.String),
     message: Schema.String,
   }),
   failure: OrchestratorMcpFailure,
