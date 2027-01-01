@@ -8,6 +8,7 @@ import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { decodeImagePreview } from "./decodeImagePreview";
 import PreviewImageContent from "./PreviewImageContent";
 import { PreviewError } from "./previewFailure";
+import { PreviewPositionKey } from "./previewPosition";
 
 vi.mock("./decodeImagePreview", () => ({ decodeImagePreview: vi.fn() }));
 
@@ -187,4 +188,28 @@ it("keeps a fit below the manual minimum when pinching out", async () => {
   }
   await expect.element(screen.getByText("5%")).toBeVisible();
   expect(image.getBoundingClientRect().width).toBeCloseTo(1000);
+});
+
+it("reopens an unchanged image at the zoom and offset the reader left", async () => {
+  const src = png(1600, 900);
+  const image = (positionKey: string) => (
+    <PreviewPositionKey key={positionKey} value={positionKey}>
+      <div style={{ display: "flex", flexDirection: "column", width: 400, height: 300 }}>
+        <PreviewImageContent src={src} name="chart.png" mimeType="image/png" />
+      </div>
+    </PreviewPositionKey>
+  );
+  const pane = () => document.querySelector<HTMLElement>(".overflow-auto")!;
+
+  await using screen = await render(image("chart:1"));
+  await screen.getByRole("button", { name: "Actual image size" }).click();
+  await vi.waitFor(() => expect(pane().scrollWidth).toBeGreaterThan(1600));
+  pane().scrollTo(500, 300);
+
+  await screen.rerender(image("chart:2"));
+  await expect.element(screen.getByRole("button", { name: "Zoom in" })).toBeEnabled();
+  expect(pane().scrollLeft).toBe(0);
+
+  await screen.rerender(image("chart:1"));
+  await vi.waitFor(() => expect([pane().scrollLeft, pane().scrollTop]).toEqual([500, 300]));
 });

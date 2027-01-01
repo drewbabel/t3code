@@ -2,7 +2,7 @@ import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
+import { StrictMode, use, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
@@ -134,9 +134,16 @@ vi.mock(import("~/browser/openFileInPreview"), async (original) => {
   };
 });
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
-vi.mock(import("./OfficeFilePreview"), () => ({
-  OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
-}));
+vi.mock(import("./OfficeFilePreview"), async () => {
+  const { PreviewPositionKey } = await import("./previewPosition");
+  return {
+    OfficeFilePreview: ({ src }: { src: string }) => (
+      <div data-testid="office-preview" data-position-key={use(PreviewPositionKey)}>
+        {src}
+      </div>
+    ),
+  };
+});
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
   default: ({
@@ -295,7 +302,7 @@ function filePreview(
   );
 }
 
-function documentPreview(workspaceMutationId: string, fileRevision: string) {
+function documentPreview(workspaceMutationId: string, fileRevision: string, thread = threadRef) {
   state.file = null;
   state.assetUrl = {
     _tag: "Success",
@@ -303,7 +310,7 @@ function documentPreview(workspaceMutationId: string, fileRevision: string) {
     expiresAt: Number.MAX_SAFE_INTEGER,
     fileRevision,
   };
-  return filePreview("report.docx", workspaceMutationId);
+  return filePreview("report.docx", workspaceMutationId, null, thread);
 }
 
 function deepActiveElement() {
@@ -944,6 +951,26 @@ describe("workspace document previews", () => {
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
     await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
+  });
+
+  it("names a reading place per chat and file revision", async () => {
+    using _settings = setup();
+    await using screen = await render(documentPreview("mutation-1", "revision-1"));
+    const place = async () => {
+      const preview = screen.getByTestId("office-preview");
+      await expect.element(preview).toBeInTheDocument();
+      return preview.element().getAttribute("data-position-key");
+    };
+    const first = await place();
+    const otherChat = { environmentId, threadId: ThreadId.make("other-thread") };
+    await screen.rerender(documentPreview("mutation-1", "revision-1", otherChat));
+    expect(await place()).not.toBe(first);
+
+    await screen.rerender(documentPreview("mutation-2", "revision-1"));
+    expect(await place()).toBe(first);
+
+    await screen.rerender(documentPreview("mutation-3", "revision-2"));
+    await vi.waitFor(async () => expect(await place()).not.toBe(first));
   });
 });
 
