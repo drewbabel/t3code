@@ -5,11 +5,19 @@ import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationSections,
   t3AcpPromptWithInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
+
+it("tell every agent when to mark an answer, and when not to", () => {
+  assert.include(
+    t3CodeOrchestrationSections(false)[0],
+    "call `send_to_user` with `answered:true`, then reply. Never for an acknowledgement, a progress update or a question.",
+  );
+});
 
 describe("T3 device instructions", () => {
   it.each([

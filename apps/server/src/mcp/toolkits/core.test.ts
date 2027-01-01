@@ -428,6 +428,19 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
     expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { message: "" })).toEqual({
       isError: true,
     });
+
+    for (const [args, isError] of [
+      [{ answered: true }, false],
+      [{}, true],
+    ] as const) {
+      const marked = yield* server
+        .callTool({ name: "send_to_user", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(marked.isError === true).toBe(isError);
+    }
   }).pipe(
     Effect.provide(
       McpHttpServer.layerMessageToolkit.pipe(
